@@ -62,9 +62,9 @@
           ],
           "h2h_note": "Last 6 H2H: 1W-3D-2L (O1.5: 4/6, BTTS: 3/6).",
           "key_risk": "3 listed absence(s) (B. Aaronson, M. Joseph) · Feed note: Winner : Leeds",
-          "match_status": "1H",
-          "elapsed": 25,
-          "live_score": "2-0",
+          "match_status": "HT",
+          "elapsed": 45,
+          "live_score": "3-0",
           "live_outcome": "won"
         }
       ],
@@ -196,7 +196,7 @@
       "note": "NOT QUALIFIED Safe: Over 1.5 Goals @ 1.40"
     }
   ],
-  "last_scan_utc": "2027-01-01T20:25:20.043Z",
+  "last_scan_utc": "2027-01-01T21:00:37.367Z",
   "api_calls_today": 1,
   "meta": {
     "last_morning_sent_date": "2027-01-01",
@@ -212,8 +212,8 @@
     },
     "live_alerts_sent": {
       "1557552": {
-        "score": "2-0",
-        "status": "1H"
+        "score": "3-0",
+        "status": "HT"
       }
     }
   }
