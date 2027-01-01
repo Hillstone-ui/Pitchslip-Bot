@@ -26,6 +26,10 @@
       "standby_days": 0
     }
   },
-  "last_scan_utc": "2027-01-01T00:00:00.000Z",
-  "api_calls_today": 0
+  "last_scan_utc": "2027-01-01T11:03:07.818Z",
+  "api_calls_today": 2,
+  "meta": {
+    "last_morning_sent_date": "",
+    "last_settled_ids": []
+  }
 }
