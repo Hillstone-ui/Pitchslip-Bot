@@ -13,6 +13,7 @@
  *   SCAN_MODE           - "morning" | "live" | "settle" | "auto" (default: "auto")
  *   DRY_RUN             - "true" to skip saving state.json and sending Telegram
  *   FORCE_SEND          - "true" to resend morning Telegram alert even if sent today
+ *   PREFERRED_BOOKMAKER - Preferred sportsbook name for odds & quick-entry (default: "SportyBet")
  */
 
 import fs from 'node:fs';
@@ -29,6 +30,7 @@ const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 const SCAN_MODE = (process.env.SCAN_MODE || 'auto').toLowerCase();
 const DRY_RUN = process.env.DRY_RUN === 'true';
 const FORCE_SEND = process.env.FORCE_SEND === 'true';
+const PREFERRED_BOOKMAKER = (process.env.PREFERRED_BOOKMAKER || 'SportyBet').trim();
 const DISPLAY_TZ = 'Africa/Nairobi'; // East Africa Time (EAT = UTC+3)
 
 // API-Football free-tier safety limits
@@ -316,28 +318,68 @@ async function apiGet(endpoint) {
   return response;
 }
 
-async function sendTelegram(text) {
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function stripHtmlTags(html) {
+  return String(html ?? '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>');
+}
+
+function verdictIcon(verdict) {
+  if (verdict === 'APPROVE') return '✅';
+  if (verdict === 'CAUTION') return '⚠️';
+  if (verdict === 'REJECT') return '🚫';
+  return '🤖';
+}
+
+function outcomeBadge(outcome) {
+  const key = String(outcome || 'pending').toLowerCase();
+  if (key === 'won') return '✅ WON';
+  if (key === 'winning') return '🟢 WINNING';
+  if (key === 'losing') return '🟠 LOSING';
+  if (key === 'lost') return '❌ LOST';
+  if (key === 'void') return '⚪ VOID';
+  return '⏳ PENDING';
+}
+
+async function sendTelegram(text, options = {}) {
+  const useHtml = options.parseMode !== 'plain';
   if (!TELEGRAM_BOT_TOKEN || !TELEGRAM_CHAT_ID) {
     console.log('[Telegram] Missing token/chat_id — skipping send.');
     return false;
   }
+  const safeText = text.length > 4000 ? text.slice(0, 3980) + '\n…' : text;
   if (DRY_RUN) {
-    console.log('[Telegram DRY_RUN]\n' + text);
+    console.log('[Telegram DRY_RUN]\n' + safeText);
     return true;
   }
   const url = `https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`;
+  const payload = {
+    chat_id: TELEGRAM_CHAT_ID,
+    text: safeText,
+    disable_web_page_preview: true,
+    ...(useHtml ? { parse_mode: 'HTML' } : {}),
+  };
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      chat_id: TELEGRAM_CHAT_ID,
-      text,
-      disable_web_page_preview: true,
-    }),
+    body: JSON.stringify(payload),
   });
   if (!res.ok) {
     const body = await res.text();
     console.error(`[Telegram] Failed HTTP ${res.status}: ${body}`);
+    if (useHtml && res.status === 400) {
+      console.log('[Telegram] Retrying as plain text fallback...');
+      return sendTelegram(stripHtmlTags(safeText), { parseMode: 'plain' });
+    }
     return false;
   }
   console.log('[Telegram] Notification sent.');
@@ -351,6 +393,9 @@ function extractCandidates(oddsRows, fixtureMap) {
   const candidates = [];
   const nowMs = Date.now();
   const minKickoffMs = nowMs + KICKOFF_BUFFER_MIN * 60 * 1000;
+
+  const seenBookmakers = new Set();
+  let preferredMatchedLegs = 0;
 
   for (const row of oddsRows) {
     const fixtureId = row?.fixture?.id;
@@ -380,8 +425,18 @@ function extractCandidates(oddsRows, fixtureMap) {
       bttsYes: [], bttsNo: [],
       home: [], draw: [], away: [],
     };
+    const prefOdds = {
+      dc1x: null, o15: null, bttsYes: null, home: null,
+    };
+    let prefExactName = null;
+    const prefNeedle = PREFERRED_BOOKMAKER.toLowerCase();
 
     for (const bm of bookmakers) {
+      const bmName = String(bm?.name || '').trim();
+      if (bmName) seenBookmakers.add(bmName);
+      const isPreferred = Boolean(prefNeedle && bmName.toLowerCase().includes(prefNeedle));
+      if (isPreferred) prefExactName = bmName;
+
       const bets = Array.isArray(bm?.bets) ? bm.bets : [];
       for (const bet of bets) {
         const name = String(bet.name || '');
@@ -396,24 +451,36 @@ function extractCandidates(oddsRows, fixtureMap) {
           const v1x = getOdd('Home/Draw');
           const vx2 = getOdd('Draw/Away');
           const v12 = getOdd('Home/Away');
-          if (v1x) bucket.dc1x.push(v1x);
+          if (v1x) {
+            bucket.dc1x.push(v1x);
+            if (isPreferred) prefOdds.dc1x = v1x;
+          }
           if (vx2) bucket.dcX2.push(vx2);
           if (v12) bucket.dc12.push(v12);
         } else if (name === 'Goals Over/Under') {
           const vo = getOdd('Over 1.5');
           const vu = getOdd('Under 1.5');
-          if (vo) bucket.o15.push(vo);
+          if (vo) {
+            bucket.o15.push(vo);
+            if (isPreferred) prefOdds.o15 = vo;
+          }
           if (vu) bucket.u15.push(vu);
         } else if (name === 'Both Teams Score') {
           const vy = getOdd('Yes');
           const vn = getOdd('No');
-          if (vy) bucket.bttsYes.push(vy);
+          if (vy) {
+            bucket.bttsYes.push(vy);
+            if (isPreferred) prefOdds.bttsYes = vy;
+          }
           if (vn) bucket.bttsNo.push(vn);
         } else if (name === 'Match Winner') {
           const vh = getOdd('Home');
           const vd = getOdd('Draw');
           const va = getOdd('Away');
-          if (vh) bucket.home.push(vh);
+          if (vh) {
+            bucket.home.push(vh);
+            if (isPreferred) prefOdds.home = vh;
+          }
           if (vd) bucket.draw.push(vd);
           if (va) bucket.away.push(va);
         }
@@ -421,7 +488,7 @@ function extractCandidates(oddsRows, fixtureMap) {
     }
 
     const pushMarket = ({
-      suffix, market, marketCategory, pick, oddsList, oppLists, minOdd, maxOdd,
+      suffix, market, marketCategory, pick, oddsList, prefOdd, oppLists, minOdd, maxOdd,
     }) => {
       if (oddsList.length === 0) return;
       const med = median(oddsList);
@@ -429,7 +496,14 @@ function extractCandidates(oddsRows, fixtureMap) {
 
       const bestRaw = Math.max(...oddsList);
       const outlierFlag = oddsList.length >= 3 && bestRaw > med * 1.18;
-      const selectedOdd = outlierFlag ? med : Math.min(bestRaw, med * 1.06);
+      let selectedOdd = outlierFlag ? med : Math.min(bestRaw, med * 1.06);
+      let bookmakerSource = 'Consensus';
+
+      if (prefOdd && prefOdd >= minOdd && prefOdd <= maxOdd && !(oddsList.length >= 3 && prefOdd > med * 1.18)) {
+        selectedOdd = prefOdd;
+        bookmakerSource = prefExactName || PREFERRED_BOOKMAKER;
+        preferredMatchedLegs += 1;
+      }
 
       let fairImplied = 1 / med;
       const oppMedians = (oppLists || [])
@@ -449,6 +523,8 @@ function extractCandidates(oddsRows, fixtureMap) {
         }
       }
 
+      const sourceNote = `${oddsList.length} bookmaker(s)`;
+
       candidates.push({
         id: `api-${fixtureId}-${suffix}`,
         fixtureId,
@@ -466,10 +542,11 @@ function extractCandidates(oddsRows, fixtureMap) {
         median_odds: round2(med),
         best_odds: round2(bestRaw),
         bookmakers_count: oddsList.length,
+        bookmaker_source: bookmakerSource,
         outlier_filtered: outlierFlag,
         implied_prob_pct: round1((1 / selectedOdd) * 100),
         fair_prob_pct: round1(fairImplied * 100),
-        reason: `${market} priced at ${round2(selectedOdd).toFixed(2)} across ${oddsList.length} bookmaker(s).`,
+        reason: `${market} priced at ${round2(selectedOdd).toFixed(2)} across ${sourceNote}.`,
         lineup_status: 'Expected',
         confidence_pct: Math.round(fairImplied * 100),
         edge_pct: 0,
@@ -480,20 +557,31 @@ function extractCandidates(oddsRows, fixtureMap) {
 
     pushMarket({
       suffix: '1x', market: 'Double Chance: 1X', marketCategory: 'Double Chance',
-      pick: '1X', oddsList: bucket.dc1x, oppLists: null, minOdd: 1.08, maxOdd: 1.55,
+      pick: '1X', oddsList: bucket.dc1x, prefOdd: prefOdds.dc1x, oppLists: null, minOdd: 1.08, maxOdd: 1.55,
     });
     pushMarket({
       suffix: 'o15', market: 'Over/Under: Over 1.5', marketCategory: 'Over 1.5 Goals',
-      pick: 'O1.5', oddsList: bucket.o15, oppLists: [bucket.u15], minOdd: 1.12, maxOdd: 1.55,
+      pick: 'O1.5', oddsList: bucket.o15, prefOdd: prefOdds.o15, oppLists: [bucket.u15], minOdd: 1.12, maxOdd: 1.55,
     });
     pushMarket({
       suffix: 'btts', market: 'BTTS: Yes', marketCategory: 'BTTS',
-      pick: 'BTTS', oddsList: bucket.bttsYes, oppLists: [bucket.bttsNo], minOdd: 1.42, maxOdd: 2.05,
+      pick: 'BTTS', oddsList: bucket.bttsYes, prefOdd: prefOdds.bttsYes, oppLists: [bucket.bttsNo], minOdd: 1.42, maxOdd: 2.05,
     });
     pushMarket({
       suffix: 'home', market: '1X2: Home Win', marketCategory: 'Match Winner',
-      pick: 'Home', oddsList: bucket.home, oppLists: [bucket.draw, bucket.away], minOdd: 1.18, maxOdd: 2.25,
+      pick: 'Home', oddsList: bucket.home, prefOdd: prefOdds.home, oppLists: [bucket.draw, bucket.away], minOdd: 1.18, maxOdd: 2.25,
     });
+  }
+
+  if (seenBookmakers.size > 0) {
+    const names = [...seenBookmakers].sort();
+    console.log(`[Bookmakers] API-Football returned ${names.length}: ${names.join(', ')}`);
+    const hasPref = names.some((n) => n.toLowerCase().includes(PREFERRED_BOOKMAKER.toLowerCase()));
+    console.log(
+      hasPref
+        ? `[Bookmakers] Preferred "${PREFERRED_BOOKMAKER}" MATCHED (${preferredMatchedLegs} market option(s)).`
+        : `[Bookmakers] Preferred "${PREFERRED_BOOKMAKER}" not in feed — using multi-book consensus odds + ${PREFERRED_BOOKMAKER} quick-entry checklist.`
+    );
   }
 
   return candidates;
@@ -1245,13 +1333,17 @@ async function runLiveAndSettle(state, options = { sendLiveAlerts: true }) {
           seenFixturesForAlerts.add(fxId);
           const prev = meta.live_alerts_sent[fxId] || { score: null, status: null };
           const statusTag = ev.matchStatus === 'HT' ? 'HT' : `${ev.matchStatus}${ev.elapsed ? ` ${ev.elapsed}'` : ''}`;
+          const laneDot = !isQualifiedGroup ? '🔴' : lane === 'safe' ? '🟢' : '🟣';
           const laneTag = isQualifiedGroup
             ? lane === 'safe' ? 'Safe Anchor' : 'Daily 2.00'
             : `NOT QUALIFIED (${lane === 'safe' ? 'Safe' : 'Daily 2.00'})`;
+          const pickTag = escapeHtml(leg.pick || leg.market);
+          const matchHtml = escapeHtml(leg.match);
+          const scoreHtml = escapeHtml(ev.score || '0-0');
 
           if (ev.matchStatus === 'HT' && prev.status !== 'HT') {
             liveNotifications.push(
-              `⏸ HT · ${leg.match} ${ev.score || '0-0'}\n${laneTag}: ${leg.market} (${ev.liveOutcome})`
+              `⏸ <b>HALF-TIME</b> · <b>${matchHtml}</b>  <code>${scoreHtml}</code>\n${laneDot} <i>${escapeHtml(laneTag)}</i> · <code>${pickTag}</code> · <b>${outcomeBadge(ev.liveOutcome)}</b>`
             );
           } else if (
             IN_PLAY_STATUSES.has(ev.matchStatus) &&
@@ -1261,7 +1353,7 @@ async function runLiveAndSettle(state, options = { sendLiveAlerts: true }) {
             prev.score !== ev.score
           ) {
             liveNotifications.push(
-              `⚽ GOAL (${statusTag}) · ${leg.match} ${ev.score}\n${laneTag}: ${leg.market} (${ev.liveOutcome})`
+              `⚽ <b>GOAL!</b> <code>${escapeHtml(statusTag)}</code> · <b>${matchHtml}</b>  <code>${scoreHtml}</code>\n${laneDot} <i>${escapeHtml(laneTag)}</i> · <code>${pickTag}</code> · <b>${outcomeBadge(ev.liveOutcome)}</b>`
             );
           }
 
@@ -1311,9 +1403,11 @@ async function runLiveAndSettle(state, options = { sendLiveAlerts: true }) {
           settledSet.add(histId);
 
           const emoji = finalStatus === 'Won' ? '✅' : finalStatus === 'Lost' ? '❌' : '⚪';
-          const label = `${lane === 'safe' ? 'Safe Anchor' : 'Daily 2.00'}${slip.is_bonus ? ' [Carryover]' : ''}`;
+          const laneDot = lane === 'safe' ? '🟢' : '🟣';
+          const label = `${lane === 'safe' ? 'Safe Anchor' : 'Daily 2.00'}${slip.is_bonus ? ' · Carryover' : ''}`;
+          const plText = `${profitUnits >= 0 ? '+' : ''}${profitUnits.toFixed(2)}u`;
           settledQualifiedMessages.push(
-            `${emoji} PitchSlip Result · ${label} (${slip.date})\nStatus: ${finalStatus} @ ${oddsNum.toFixed(2)} (${profitUnits >= 0 ? '+' : ''}${profitUnits.toFixed(2)}u)\nScores: ${scoreStr}`
+            `${emoji} <b>${finalStatus.toUpperCase()}</b> · ${laneDot} <b>${escapeHtml(label)}</b> <code>${escapeHtml(slip.date)}</code>\n<blockquote>💰 <b>Odds:</b> <code>@${oddsNum.toFixed(2)}</code>  ·  📈 <b>P/L:</b> <code>${plText}</code>\n🏁 <b>FT Score:</b> <code>${escapeHtml(scoreStr)}</code></blockquote>`
           );
         }
       } else {
@@ -1334,10 +1428,11 @@ async function runLiveAndSettle(state, options = { sendLiveAlerts: true }) {
           });
           settledUnqSet.add(histId);
 
-          const emoji = finalStatus === 'Won' ? '⚠️✅' : finalStatus === 'Lost' ? '⚠️❌' : '⚪';
+          const emoji = finalStatus === 'Won' ? '✅' : finalStatus === 'Lost' ? '❌' : '⚪';
           const label = `NOT QUALIFIED · ${lane === 'safe' ? 'Safe' : 'Daily 2.00'}`;
+          const plText = `${profitUnits >= 0 ? '+' : ''}${profitUnits.toFixed(2)}u`;
           settledUnqualifiedMessages.push(
-            `${emoji} Paper-Track Result · ${label} (${slip.date})\nStatus: ${finalStatus} @ ${oddsNum.toFixed(2)} (${profitUnits >= 0 ? '+' : ''}${profitUnits.toFixed(2)}u)\nScores: ${scoreStr}`
+            `🔴 ${emoji} <b>PAPER-TRACK ${finalStatus.toUpperCase()}</b> · <i>${escapeHtml(label)}</i> <code>${escapeHtml(slip.date)}</code>\n<blockquote>💰 <b>Odds:</b> <code>@${oddsNum.toFixed(2)}</code>  ·  <b>P/L:</b> <code>${plText}</code>\n🏁 <b>FT Score:</b> <code>${escapeHtml(scoreStr)}</code></blockquote>`
           );
         }
       }
@@ -1380,32 +1475,80 @@ async function runLiveAndSettle(state, options = { sendLiveAlerts: true }) {
     const parts = [...settledQualifiedMessages, ...settledUnqualifiedMessages];
     const safeRoi = state.stats.safe;
     const d2Roi = state.stats.daily2;
-    const footer = `\n\nOfficial ROI (1u flat, qualified only):\n• Safe Anchor: ${safeRoi.profit_units >= 0 ? '+' : ''}${safeRoi.profit_units.toFixed(2)}u (${safeRoi.roi_pct}% ROI)\n• Daily 2.00: ${d2Roi.profit_units >= 0 ? '+' : ''}${d2Roi.profit_units.toFixed(2)}u (${d2Roi.roi_pct}% ROI)`;
+    const safePl = `${safeRoi.profit_units >= 0 ? '+' : ''}${safeRoi.profit_units.toFixed(2)}u`;
+    const d2Pl = `${d2Roi.profit_units >= 0 ? '+' : ''}${d2Roi.profit_units.toFixed(2)}u`;
+    const footer = `\n\n<blockquote><b>📊 Official ROI (1u flat · qualified only)</b>\n🟢 Safe Anchor: <code>${safePl}</code> (<code>${safeRoi.roi_pct}%</code>)\n🟣 Daily 2.00: <code>${d2Pl}</code> (<code>${d2Roi.roi_pct}%</code>)</blockquote>`;
     await sendTelegram(parts.join('\n\n') + footer);
   } else if (liveNotifications.length === 0) {
     console.log('[Live/Settle] Updated match status; no new HT/Goal/FT alerts.');
   }
 }
 
-function formatSlipTelegram(dateStr, laneTitle, slip, isUnqualified = false) {
-  if (!slip || !slip.legs || slip.legs.length === 0) {
-    return `⚽ PitchSlip · ${laneTitle} (${dateStr})\nNo qualified picks met discipline criteria.`;
-  }
-  const header = isUnqualified
-    ? `⚠️ PitchSlip · NOT QUALIFIED (${laneTitle} · ${dateStr})\nHIGH RISK — Paper-track only (excluded from official stats)`
-    : `⚽ PitchSlip · ${laneTitle} (${dateStr})`;
-  const lines = slip.legs.map((l, i) => {
-    const edgeStr = `${l.edge_pct >= 0 ? '+' : ''}${Number(l.edge_pct || 0).toFixed(1)}%`;
-    return `${i + 1}. [${l.league} · ${formatEatTime(l.kickoff_utc)}] ${l.match}\n   ${l.market} @ ${Number(l.odds).toFixed(2)} (${l.bookmakers_count || 1} books)\n   Conf ${l.confidence_pct || '—'}% · Edge ${edgeStr}\n   Why: ${l.reason}`;
+function sportsbookMarketLabel(leg) {
+  const pick = String(leg.pick || '');
+  if (pick === '1X') return 'Double Chance 1X';
+  if (pick === 'O1.5') return 'Over 1.5 Goals';
+  if (pick === 'BTTS') return 'GG/BTTS Yes';
+  if (pick === 'Home') return '1X2 Home Win';
+  return String(leg.market || pick);
+}
+
+function formatQuickEntryTelegram(entries) {
+  const valid = entries.filter((e) => e?.slip?.legs?.length);
+  if (valid.length === 0) return '';
+
+  const sections = valid.map(({ label, slip }) => {
+    const lines = slip.legs.map(
+      (l) =>
+        `• <code>${escapeHtml(formatEatTime(l.kickoff_utc))}</code> ${escapeHtml(l.match)} → <code>${escapeHtml(sportsbookMarketLabel(l))}</code> <code>@${Number(l.odds).toFixed(2)}</code>`
+    );
+    return `<b>${escapeHtml(label)}</b>\n${lines.join('\n')}\n<i>Combined:</i> <code>@${Number(slip.combined_odds).toFixed(2)}</code>`;
   });
+
+  return `<blockquote><b>📋 QUICK ENTRY</b>\n${sections.join('\n\n')}\n<i>Confirm exact odds before placing.</i></blockquote>`;
+}
+
+function formatSlipTelegram(dateStr, laneTitle, slip, isUnqualified = false) {
+  const isDaily2 = slip?.lane === 'daily2' || /daily\s*2/i.test(laneTitle);
+  const isBonus = Boolean(slip?.is_bonus || /carryover/i.test(laneTitle));
+  const laneDot = isUnqualified ? '🔴' : isBonus ? '💎' : isDaily2 ? '🟣' : '🟢';
+
+  if (!slip || !slip.legs || slip.legs.length === 0) {
+    return `${laneDot} <b>PITCHSLIP · ${escapeHtml(laneTitle.toUpperCase())}</b>  <code>${escapeHtml(dateStr)}</code>\n<i>No qualified picks cleared today’s discipline rules.</i>`;
+  }
+
+  const header = isUnqualified
+    ? `🔴 <b>NOT QUALIFIED · HIGH RISK</b> — <i>${escapeHtml(laneTitle)}</i>\n⚠️ <i>Paper-track only (excluded from official ROI &amp; stats)</i>`
+    : `${laneDot} <b>PITCHSLIP · ${escapeHtml(laneTitle.toUpperCase())}</b>\n📅 <code>${escapeHtml(dateStr)}</code>  ·  ⏰ <i>East Africa Time (EAT)</i>`;
+
+  const legCards = slip.legs.map((l, i) => {
+    const edgeVal = Number(l.edge_pct || 0);
+    const edgeEmoji = edgeVal >= 0 ? '📈' : '📉';
+    const edgeStr = `${edgeVal >= 0 ? '+' : ''}${edgeVal.toFixed(1)}%`;
+    const confStr = l.confidence_pct ? `${l.confidence_pct}%` : '—';
+    const marketText = escapeHtml(l.market);
+    const pickLine = l.pick && l.pick !== l.market
+      ? `<code>${marketText} · ${escapeHtml(l.pick)}</code>`
+      : `<code>${marketText}</code>`;
+    return [
+      `<blockquote><b>${i + 1}. ${escapeHtml(l.match)}</b>`,
+      `🏆 <i>${escapeHtml(l.league)}</i>  ·  🕒 <code>${escapeHtml(formatEatTime(l.kickoff_utc))}</code>`,
+      `🎯 <b>Pick:</b> ${pickLine}   💰 <b><code>@${Number(l.odds).toFixed(2)}</code></b>`,
+      `📊 Conf <code>${confStr}</code> · ${edgeEmoji} Edge <code>${edgeStr}</code> · <i>${l.bookmakers_count || 1} books</i>`,
+      `💡 <i>${escapeHtml(l.reason)}</i></blockquote>`,
+    ].join('\n');
+  });
+
+  const combinedLine = `${laneDot} <b>Combined Odds:</b> <code>@${Number(slip.combined_odds).toFixed(2)}</code>`;
   const failedLine =
     isUnqualified && Array.isArray(slip.failed_rules) && slip.failed_rules.length > 0
-      ? `\nFailed rule(s): ${slip.failed_rules.join('; ')}`
+      ? `\n🚫 <b>Failed rule(s):</b> <i>${escapeHtml(slip.failed_rules.join('; '))}</i>`
       : '';
   const aiLine = slip.ai_verdict
-    ? `\nGemini AI Review: ${slip.ai_verdict}${slip.ai_note ? ` — ${slip.ai_note}` : ''}`
+    ? `\n${verdictIcon(slip.ai_verdict)} <b>Gemini AI:</b> <code>${escapeHtml(slip.ai_verdict)}</code>${slip.ai_note ? ` — <i>${escapeHtml(slip.ai_note)}</i>` : ''}`
     : '';
-  return [header, '', ...lines, '', `Combined Odds: ${Number(slip.combined_odds).toFixed(2)}${failedLine}${aiLine}`].join('\n');
+
+  return [header, ...legCards, `${combinedLine}${failedLine}${aiLine}`].join('\n');
 }
 
 // ---------------------------------------------------------------------------
@@ -1670,48 +1813,74 @@ async function runMorningScan(state) {
   state.market_stats = recalcMarketStats(state.history);
 
   if (FORCE_SEND || meta.last_morning_sent_date !== dateStr) {
-    const rolloutLine = `Weekly Rollout (${wk}): Safe ${state.weekly_rollout.safe_placed}/${WEEKLY_TARGETS.safe} · Daily 2.00 ${state.weekly_rollout.daily2_placed}/${WEEKLY_TARGETS.daily2}${approvedExtras.length > 0 ? ` (+${approvedExtras.length} carryover)` : ''}`;
+    const rolloutLine = `<b>📅 WEEKLY ROLLOUT</b> <code>${escapeHtml(wk)}</code>\n🟢 Safe: <code>${state.weekly_rollout.safe_placed}/${WEEKLY_TARGETS.safe}</code>  ·  🟣 Daily 2.00: <code>${state.weekly_rollout.daily2_placed}/${WEEKLY_TARGETS.daily2}</code>${approvedExtras.length > 0 ? `  ·  💎 <code>+${approvedExtras.length}</code>` : ''}`;
+
+    const statusDot = (s) => {
+      if (s === 'qualified_safe') return '🟢';
+      if (s === 'qualified_daily2') return '🟣';
+      if (s === 'fallback_safe' || s === 'fallback_daily2') return '🔴';
+      if (s === 'too_close') return '🟠';
+      return '⚪';
+    };
+
     const scannedPreview =
       scannedMatches.length > 0
-        ? `\nScanned (${scannedMatches.length}):\n` +
+        ? `\n\n<blockquote expandable><b>🔎 Scanned Matches (${scannedMatches.length})</b>\n` +
           scannedMatches
-            .slice(0, 8)
-            .map((sm) => `• [${sm.kickoff_eat}] ${sm.match} (${sm.league}) — ${sm.note}`)
-            .join('\n')
+            .slice(0, 10)
+            .map(
+              (sm) =>
+                `${statusDot(sm.status)} <code>${escapeHtml(sm.kickoff_eat)}</code> <b>${escapeHtml(sm.match)}</b> — <i>${escapeHtml(sm.note)}</i>`
+            )
+            .join('\n') +
+          `</blockquote>`
         : '';
 
+    const divider = '\n\n━━━━━━━━━━━━━━━━\n\n';
     let msg;
     if (hasAnyQualified) {
+      const quickEntry = formatQuickEntryTelegram([
+        { label: 'Safe Anchor', slip: safeSlip },
+        { label: 'Daily 2.00', slip: daily2Slip },
+        ...approvedExtras.map((es) => ({
+          label: `${es.lane === 'safe' ? 'Safe Anchor' : 'Daily 2.00'} · Carryover`,
+          slip: es,
+        })),
+      ]);
       msg = [
-        formatSlipTelegram(dateStr, 'Safe Anchor (1.30–1.40)', safeSlip, false),
-        formatSlipTelegram(dateStr, 'Daily 2.00 (1.90–2.15)', daily2Slip, false),
+        formatSlipTelegram(dateStr, 'Safe Anchor · 1.30–1.40', safeSlip, false),
+        formatSlipTelegram(dateStr, 'Daily 2.00 · 1.90–2.15', daily2Slip, false),
         ...approvedExtras.map((es) =>
           formatSlipTelegram(
             dateStr,
-            `${es.lane === 'safe' ? 'Safe Anchor' : 'Daily 2.00'} [Carryover Bonus]`,
+            `${es.lane === 'safe' ? 'Safe Anchor' : 'Daily 2.00'} · Carryover`,
             es,
             false
           )
         ),
-        rolloutLine,
-      ].join('\n\n————————————\n\n');
+        quickEntry ? `${quickEntry}\n\n${rolloutLine}` : rolloutLine,
+      ].join(divider);
     } else if (unqSafe || unqDaily2) {
+      const quickEntry = formatQuickEntryTelegram([
+        { label: 'Safe Range (Not Qualified)', slip: unqSafe },
+        { label: 'Daily 2.00 Range (Not Qualified)', slip: unqDaily2 },
+      ]);
       const blocks = [
-        `⚠️ PitchSlip Daily Alert (${dateStr} · EAT)\nNo qualified slips cleared today’s confidence & edge thresholds.\nBelow are best-available NOT QUALIFIED fallbacks (High Risk — paper-tracked separately):`,
+        `🔴 <b>PITCHSLIP DAILY ALERT</b>  <code>${escapeHtml(dateStr)}</code>\n⚠️ <i>No qualified slips cleared today’s confidence &amp; edge rules. Best-available <b>NOT QUALIFIED</b> fallbacks below (paper-track only):</i>`,
       ];
       if (unqSafe) blocks.push(formatSlipTelegram(dateStr, 'Safe Anchor Range', unqSafe, true));
       if (unqDaily2) blocks.push(formatSlipTelegram(dateStr, 'Daily 2.00 Range', unqDaily2, true));
-      blocks.push(`${rolloutLine}${scannedPreview}`);
-      msg = blocks.join('\n\n————————————\n\n');
+      blocks.push(
+        `${quickEntry ? `${quickEntry}\n\n` : ''}${rolloutLine}${scannedPreview}`
+      );
+      msg = blocks.join(divider);
     } else {
       msg = [
-        `⚽ PitchSlip · Daily Update (${dateStr} · EAT)`,
+        `⚽ <b>PITCHSLIP · DAILY UPDATE</b>  <code>${escapeHtml(dateStr)}</code>`,
         '',
-        'Standby — no target Men’s fixtures with usable pre-match odds were available right now.',
-        `Total target fixtures found: ${filteredFixtures.length}.${scannedPreview}`,
-        '',
-        'Missed slots carried over in this week’s rollout.',
-        rolloutLine,
+        '⚪ <b>Standby</b> — <i>No target Men’s fixtures with usable pre-match odds were available right now.</i>',
+        `🔎 <b>Fixtures checked:</b> <code>${filteredFixtures.length}</code>`,
+        rolloutLine + scannedPreview,
       ].join('\n');
     }
     const sent = await sendTelegram(msg);

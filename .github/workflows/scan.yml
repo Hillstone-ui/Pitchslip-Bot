@@ -31,6 +31,11 @@ on:
         required: false
         default: false
         type: boolean
+      bookmaker:
+        description: 'Preferred betting site for odds & quick-entry checklist'
+        required: false
+        default: 'SportyBet'
+        type: string
 
 permissions:
   contents: write
@@ -56,6 +61,7 @@ jobs:
           SCAN_MODE: ${{ github.event.inputs.mode || 'auto' }}
           DRY_RUN: ${{ github.event.inputs.dry_run == 'true' && 'true' || 'false' }}
           FORCE_SEND: ${{ github.event.inputs.force_send == 'true' && 'true' || 'false' }}
+          PREFERRED_BOOKMAKER: ${{ github.event.inputs.bookmaker || 'SportyBet' }}
         run: node scripts/scan.mjs
 
       - name: Commit updated data/state.json
