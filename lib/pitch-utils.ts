@@ -2,11 +2,13 @@ import type {
   CalendarLaneDetail,
   CalendarSummary,
   DateFilter,
+  ExtraSlipSummary,
   FormResult,
   HistoryItem,
   LaneStats,
   MarketCategory,
   PitchSlipState,
+  RemoteLegJson,
   RemoteStateJson,
   SlipLane,
   SlipLeg,
@@ -204,6 +206,19 @@ export function computeLaneStats(
   const voided = filtered.filter((h) => h.result === 'Void').length;
   const decided = won + lost;
   const hitRatePct = decided > 0 ? (won / decided) * 100 : 0;
+  const profitUnits = Number(
+    filtered
+      .reduce((sum, h) => {
+        if (typeof h.profitUnits === 'number' && Number.isFinite(h.profitUnits)) {
+          return sum + h.profitUnits;
+        }
+        if (h.result === 'Won') return sum + ((h.odds || 1) - 1);
+        if (h.result === 'Lost') return sum - 1;
+        return sum;
+      }, 0)
+      .toFixed(2)
+  );
+  const roiPct = decided > 0 ? Number(((profitUnits / decided) * 100).toFixed(1)) : 0;
   const avgOddsLanded =
     wonItems.length > 0
       ? wonItems.reduce((sum, h) => sum + h.odds, 0) / wonItems.length
@@ -256,6 +271,9 @@ export function computeLaneStats(
     bestStreak,
     last10,
     standbyDays,
+    unitsStaked: decided,
+    profitUnits,
+    roiPct,
   };
 }
 
@@ -279,6 +297,15 @@ export function buildSlipCopyText(
   return `PitchSlip · ${title} · ${dateLabel}\n\n${body}\n\nCombined Odds: ${formatOddsBadge(combined)}`;
 }
 
+export function computeHistoryUnits(item: HistoryItem): number {
+  if (typeof item.profitUnits === 'number' && Number.isFinite(item.profitUnits)) {
+    return item.profitUnits;
+  }
+  if (item.result === 'Won') return Number(((item.odds || 1) - 1).toFixed(2));
+  if (item.result === 'Lost') return -1;
+  return 0;
+}
+
 export function exportHistoryToCsv(history: HistoryItem[]): string {
   const header = [
     'Date',
@@ -287,24 +314,29 @@ export function exportHistoryToCsv(history: HistoryItem[]): string {
     'League',
     'Market',
     'Odds',
-    'Score',
     'Result',
+    'Units (1u)',
+    'Score',
     'Reason',
     'Outcome Note',
   ];
   const escape = (val: string | number) => `"${String(val).replace(/"/g, '""')}"`;
-  const rows = history.map((h) => [
-    h.dateIso,
-    h.lane === 'safe' ? 'Safe Anchor' : 'Daily 2.00',
-    h.matchOrSlip,
-    h.league,
-    h.market,
-    formatOddsBadge(h.odds),
-    h.score,
-    h.result,
-    h.reason,
-    h.outcomeNote,
-  ]);
+  const rows = history.map((h) => {
+    const u = computeHistoryUnits(h);
+    return [
+      h.dateIso,
+      `${h.lane === 'safe' ? 'Safe Anchor' : 'Daily 2.00'}${h.isBonus ? ' (Carryover)' : ''}`,
+      h.matchOrSlip,
+      h.league,
+      h.market,
+      formatOddsBadge(h.odds),
+      h.result,
+      `${u >= 0 ? '+' : ''}${u.toFixed(2)}`,
+      h.score,
+      h.reason,
+      h.outcomeNote,
+    ];
+  });
   return [header.map(escape).join(','), ...rows.map((r) => r.map(escape).join(','))].join('\n');
 }
 
@@ -318,9 +350,10 @@ export function mergeRemoteStateJson(
   const daily2Ids: string[] = [];
 
   const convertLeg = (
-    raw: NonNullable<RemoteStateJson['active_slips']['safe']>['legs'][number],
+    raw: RemoteLegJson,
     idx: number,
-    lane: SlipLane
+    lane: SlipLane,
+    slipMeta?: { ai_verdict?: 'APPROVE' | 'CAUTION' | 'REJECT'; ai_note?: string }
   ): SlipLeg => {
     const parts = raw.match.split(/\s+vs\.?\s+|\s+-\s+/i);
     const homeTeam = parts[0]?.trim() || raw.match;
@@ -338,53 +371,103 @@ export function mergeRemoteStateJson(
       pick: raw.pick || raw.market,
       odds: Number(raw.odds) || 1.3,
       reason: raw.reason || 'Qualified via live state.json scan.',
-      keyRisk: 'Confirm starting XI 60 minutes before kickoff.',
-      goalsForHome: 1.9,
-      goalsAgainstHome: 0.9,
-      goalsForAway: 1.3,
-      goalsAgainstAway: 1.4,
+      keyRisk: raw.key_risk || 'Confirm starting XI 60 minutes before kickoff.',
+      goalsForHome: typeof raw.goals_for_home === 'number' ? raw.goals_for_home : 1.5,
+      goalsAgainstHome: typeof raw.goals_against_home === 'number' ? raw.goals_against_home : 1.1,
+      goalsForAway: typeof raw.goals_for_away === 'number' ? raw.goals_for_away : 1.2,
+      goalsAgainstAway: typeof raw.goals_against_away === 'number' ? raw.goals_against_away : 1.3,
       homeForm:
-        raw.home_form && raw.home_form.length === 5
+        raw.home_form && raw.home_form.length > 0
           ? raw.home_form
-          : ['W', 'W', 'D', 'W', 'L'],
+          : ['W', 'D', 'W', 'D', 'L'],
       awayForm:
-        raw.away_form && raw.away_form.length === 5
+        raw.away_form && raw.away_form.length > 0
           ? raw.away_form
           : ['D', 'L', 'W', 'D', 'L'],
-      h2hNote: 'Synced from live state.json feed.',
+      h2hNote: raw.h2h_note || 'Synced from live state.json feed.',
       restNote: 'Standard fixture spacing.',
       lineupStatus: raw.lineup_status || 'Expected',
-      confidencePct: lane === 'safe' ? 82 : 65,
+      confidencePct:
+        typeof raw.confidence_pct === 'number'
+          ? raw.confidence_pct
+          : lane === 'safe'
+            ? 80
+            : 64,
+      edgePct: typeof raw.edge_pct === 'number' ? raw.edge_pct : undefined,
+      bookmakersCount:
+        typeof raw.bookmakers_count === 'number' ? raw.bookmakers_count : undefined,
+      aiVerdict: slipMeta?.ai_verdict,
+      aiNote: slipMeta?.ai_note,
     };
   };
 
   if (remote.active_slips?.safe?.legs) {
+    const meta = {
+      ai_verdict: remote.active_slips.safe.ai_verdict,
+      ai_note: remote.active_slips.safe.ai_note,
+    };
     remote.active_slips.safe.legs.forEach((raw, idx) => {
-      const leg = convertLeg(raw, idx, 'safe');
+      const leg = convertLeg(raw, idx, 'safe', meta);
       newFixtures.push(leg);
       safeIds.push(leg.id);
     });
   }
   if (remote.active_slips?.daily2?.legs) {
+    const meta = {
+      ai_verdict: remote.active_slips.daily2.ai_verdict,
+      ai_note: remote.active_slips.daily2.ai_note,
+    };
     remote.active_slips.daily2.legs.forEach((raw, idx) => {
-      const leg = convertLeg(raw, idx, 'daily2');
+      const leg = convertLeg(raw, idx, 'daily2', meta);
       newFixtures.push(leg);
       daily2Ids.push(leg.id);
     });
   }
+
+  const extraSlips: ExtraSlipSummary[] = Array.isArray(remote.extra_slips)
+    ? remote.extra_slips
+        .filter((es) => Array.isArray(es.legs) && es.legs.length > 0)
+        .map((es, sIdx) => {
+          const lane: SlipLane = es.lane === 'daily2' ? 'daily2' : 'safe';
+          const legs = es.legs.map((raw, lIdx) => {
+            const leg = convertLeg(raw, lIdx, lane, {
+              ai_verdict: es.ai_verdict,
+              ai_note: es.ai_note,
+            });
+            if (!newFixtures.some((f) => f.id === leg.id)) {
+              newFixtures.push(leg);
+            }
+            return leg;
+          });
+          return {
+            id: es.id || `extra-${es.date}-${lane}-${sIdx}`,
+            date: es.date,
+            lane,
+            status: es.status || 'Pending',
+            combinedOdds: Number(es.combined_odds) || computeCombinedOdds(legs),
+            avgConfidencePct: es.avg_confidence_pct,
+            avgEdgePct: es.avg_edge_pct,
+            aiVerdict: es.ai_verdict,
+            aiNote: es.ai_note,
+            legs,
+          };
+        })
+    : [];
 
   const mappedHistory: HistoryItem[] = Array.isArray(remote.history)
     ? remote.history.map((h, i) => ({
         id: h.id || `remote-hist-${i}-${h.date}`,
         dateIso: h.date,
         lane: h.lane === 'daily2' ? 'daily2' : 'safe',
+        isBonus: Boolean(h.is_bonus),
         matchOrSlip: h.match,
         league: h.league || 'Multi-League',
         market: h.market,
-        marketCategory: inferMarketCategory(h.market),
+        marketCategory: (h.market_category as MarketCategory) || inferMarketCategory(h.market),
         odds: Number(h.odds) || 1.35,
         score: h.score || '—',
         result: h.result,
+        profitUnits: typeof h.profit_units === 'number' ? h.profit_units : undefined,
         reason: h.reason || 'Synced from live state.json.',
         outcomeNote: h.notes || 'Settled in live feed.',
       }))
@@ -465,6 +548,11 @@ export function mergeRemoteStateJson(
             last10: remoteSafeStats.last10,
             standbyDays:
               remote.stats.safe.standby_days ?? remoteSafeStats.standbyDays,
+            unitsStaked:
+              remote.stats.safe.units_staked ?? remoteSafeStats.unitsStaked,
+            profitUnits:
+              remote.stats.safe.profit_units ?? remoteSafeStats.profitUnits,
+            roiPct: remote.stats.safe.roi_pct ?? remoteSafeStats.roiPct,
           },
           daily2: {
             hitRatePct: remote.stats.daily2.hit_rate_pct,
@@ -478,9 +566,27 @@ export function mergeRemoteStateJson(
             last10: remoteDaily2Stats.last10,
             standbyDays:
               remote.stats.daily2.standby_days ?? remoteDaily2Stats.standbyDays,
+            unitsStaked:
+              remote.stats.daily2.units_staked ?? remoteDaily2Stats.unitsStaked,
+            profitUnits:
+              remote.stats.daily2.profit_units ?? remoteDaily2Stats.profitUnits,
+            roiPct: remote.stats.daily2.roi_pct ?? remoteDaily2Stats.roiPct,
           },
         }
       : null;
+
+  const weeklyRollout = remote.weekly_rollout
+    ? {
+        weekKey: remote.weekly_rollout.week_key,
+        safePlaced: remote.weekly_rollout.safe_placed,
+        safeTarget: remote.weekly_rollout.safe_target,
+        safeCarryoverOpen: remote.weekly_rollout.safe_carryover_open,
+        daily2Placed: remote.weekly_rollout.daily2_placed,
+        daily2Target: remote.weekly_rollout.daily2_target,
+        daily2CarryoverOpen: remote.weekly_rollout.daily2_carryover_open,
+        bonusSlipsToday: remote.weekly_rollout.bonus_slips_today,
+      }
+    : null;
 
   const customFixtures = prev.fixtures.filter((f) => f.isCustom);
 
@@ -516,6 +622,8 @@ export function mergeRemoteStateJson(
       },
     },
     remoteStatsOverride,
+    weeklyRollout,
+    extraSlips,
     calendarDays,
     history: mappedHistory,
   };

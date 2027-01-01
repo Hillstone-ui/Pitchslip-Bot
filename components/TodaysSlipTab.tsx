@@ -37,9 +37,11 @@ import type {
   CalendarLaneDetail,
   CalendarSummary,
   DateFilter,
+  ExtraSlipSummary,
   SlipLane,
   SlipLeg,
   SlipStatus,
+  WeeklyRolloutSummary,
 } from '@/lib/pitch-types';
 import { FormDots } from './FormDots';
 
@@ -54,6 +56,8 @@ interface TodaysSlipTabProps {
   safeStatus: SlipStatus;
   daily2Legs: SlipLeg[];
   daily2Status: SlipStatus;
+  weeklyRollout?: WeeklyRolloutSummary | null;
+  extraSlips?: ExtraSlipSummary[];
   onSetLaneStatus: (lane: SlipLane, status: 'Won' | 'Lost' | 'Void') => void;
   onCopyLaneSlip: (lane: SlipLane, legs: SlipLeg[], dateIso: string) => void;
   onAskAiLane: (lane: SlipLane, legs: SlipLeg[]) => void;
@@ -204,10 +208,10 @@ function CompactLaneCard({
       ) : legs.length === 0 ? (
         <div className="flex-1 px-4 py-6 text-center">
           <p className="text-[13px] font-semibold text-[#111827]">
-            Standby — no active picks for this filter
+            Standby — no qualified picks met criteria today
           </p>
           <p className="mt-0.5 text-[12px] text-[#64748B]">
-            Use the Swap buttons in the slate table below.
+            Missed slots roll into this week’s carryover pool for stronger days.
           </p>
         </div>
       ) : (
@@ -273,6 +277,45 @@ function CompactLaneCard({
                   />
                 </button>
               </div>
+
+              {(typeof leg.edgePct === 'number' ||
+                typeof leg.bookmakersCount === 'number' ||
+                leg.aiVerdict) && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[10.5px]">
+                  <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono font-semibold text-[#334155] tabular-nums">
+                    Conf {leg.confidencePct}%
+                  </span>
+                  {typeof leg.edgePct === 'number' && (
+                    <span
+                      className={`rounded px-1.5 py-0.5 font-mono font-semibold tabular-nums ${
+                        leg.edgePct >= 0
+                          ? 'bg-[#DCFCE7] text-[#15803D]'
+                          : 'bg-[#FEF3C7] text-[#B45309]'
+                      }`}
+                    >
+                      Edge {leg.edgePct >= 0 ? '+' : ''}
+                      {leg.edgePct.toFixed(1)}%
+                    </span>
+                  )}
+                  {typeof leg.bookmakersCount === 'number' && (
+                    <span className="rounded bg-[#F1F5F9] px-1.5 py-0.5 font-mono text-[#64748B] tabular-nums">
+                      {leg.bookmakersCount} books
+                    </span>
+                  )}
+                  {leg.aiVerdict && (
+                    <span
+                      title={leg.aiNote || leg.aiVerdict}
+                      className={`rounded px-1.5 py-0.5 font-semibold ${
+                        leg.aiVerdict === 'APPROVE'
+                          ? 'bg-[#ECF7F2] text-[#0F6B4B]'
+                          : 'bg-[#FEF3C7] text-[#B45309]'
+                      }`}
+                    >
+                      AI: {leg.aiVerdict}
+                    </span>
+                  )}
+                </div>
+              )}
 
               {/* Collapsible Quick Match Stats Strip */}
               {expandedLegId === leg.id && (() => {
@@ -440,6 +483,8 @@ export function TodaysSlipTab({
   safeStatus,
   daily2Legs,
   daily2Status,
+  weeklyRollout,
+  extraSlips,
   onSetLaneStatus,
   onCopyLaneSlip,
   onAskAiLane,
@@ -755,6 +800,78 @@ export function TodaysSlipTab({
           onAnalyzeMatch={onAnalyzeMatch}
         />
       </div>
+
+      {/* Weekly Rollout Progress & Carryover Bonus Slips (Live Only When Present) */}
+      {(weeklyRollout || (extraSlips && extraSlips.length > 0)) && activeBucket === 'Today' && (
+        <section className="rounded-xl border border-[#E5E9E7] bg-white px-4 py-3 shadow-sm space-y-2.5">
+          {weeklyRollout && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+              <div className="font-semibold text-[#111827]">
+                Weekly Rollout ({weeklyRollout.weekKey})
+              </div>
+              <div className="flex flex-wrap items-center gap-3 font-mono text-[11.5px] tabular-nums">
+                <span className="text-[#0F6B4B]">
+                  Safe <strong>{weeklyRollout.safePlaced}/{weeklyRollout.safeTarget}</strong>
+                  {weeklyRollout.safeCarryoverOpen > 0
+                    ? ` (${weeklyRollout.safeCarryoverOpen} open)`
+                    : ''}
+                </span>
+                <span className="text-[#3730A3]">
+                  Daily 2.00 <strong>{weeklyRollout.daily2Placed}/{weeklyRollout.daily2Target}</strong>
+                  {weeklyRollout.daily2CarryoverOpen > 0
+                    ? ` (${weeklyRollout.daily2CarryoverOpen} open)`
+                    : ''}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {extraSlips && extraSlips.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-[#F1F5F9]">
+              {extraSlips.map((es) => (
+                <div
+                  key={es.id}
+                  className="rounded-lg border border-[#E5E9E7] bg-[#FAFBFB] p-3 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                        es.lane === 'safe'
+                          ? 'bg-[#ECF7F2] text-[#0F6B4B]'
+                          : 'bg-[#EEF2FF] text-[#3730A3]'
+                      }`}
+                    >
+                      {es.lane === 'safe' ? 'Safe Anchor' : 'Daily 2.00'} · Carryover
+                    </span>
+                    <span className="font-mono text-[12px] font-bold text-[#111827] tabular-nums">
+                      @ {formatOddsBadge(es.combinedOdds)}
+                    </span>
+                  </div>
+                  {es.legs.map((l) => (
+                    <div key={l.id} className="flex items-center justify-between gap-2 text-[11.5px]">
+                      <button
+                        type="button"
+                        onClick={() => onAnalyzeMatch(l.id)}
+                        className="font-semibold text-[#111827] hover:underline truncate text-left"
+                      >
+                        {l.homeTeam} vs {l.awayTeam}
+                      </button>
+                      <span className="font-mono text-[11px] text-[#475569] shrink-0">
+                        {l.pick} · {formatOddsBadge(l.odds)}
+                      </span>
+                    </div>
+                  ))}
+                  {es.aiNote && (
+                    <p className="text-[11px] text-[#64748B]">
+                      <strong className="text-[#334155]">AI ({es.aiVerdict}):</strong> {es.aiNote}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Compact Backup & Slate Table (Starts Above the Fold) */}
       <section className="rounded-xl border border-[#E5E9E7] bg-white shadow-sm overflow-hidden">

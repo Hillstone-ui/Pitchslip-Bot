@@ -16,6 +16,7 @@ import {
   Trophy,
 } from 'lucide-react';
 import {
+  computeHistoryUnits,
   computeLaneStats,
   exportHistoryToCsv,
   formatMonthYear,
@@ -89,12 +90,35 @@ function CompactLaneScorecard({
             Target range {rangeLabel}
           </p>
         </div>
-        <div className="text-right">
-          <div className="text-[11px] font-medium text-[#64748B]">Hit Rate</div>
-          <div
-            className={`font-mono text-[26px] font-bold leading-none tabular-nums ${textAccent}`}
-          >
-            {stats.hitRatePct.toFixed(1)}%
+        <div className="flex items-center gap-4 text-right">
+          <div>
+            <div className="text-[11px] font-medium text-[#64748B]">ROI (1u)</div>
+            <div
+              className={`font-mono text-[17px] font-bold leading-tight tabular-nums ${
+                (stats.roiPct ?? 0) > 0
+                  ? 'text-[#15803D]'
+                  : (stats.roiPct ?? 0) < 0
+                    ? 'text-[#B91C1C]'
+                    : 'text-[#64748B]'
+              }`}
+            >
+              {(stats.unitsStaked ?? stats.won + stats.lost) > 0
+                ? `${(stats.roiPct ?? 0) >= 0 ? '+' : ''}${(stats.roiPct ?? 0).toFixed(1)}%`
+                : '—'}
+            </div>
+            <div className="font-mono text-[10.5px] text-[#64748B] tabular-nums">
+              {(stats.unitsStaked ?? stats.won + stats.lost) > 0
+                ? `${(stats.profitUnits ?? 0) >= 0 ? '+' : ''}${(stats.profitUnits ?? 0).toFixed(2)}u`
+                : '0.00u'}
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px] font-medium text-[#64748B]">Hit Rate</div>
+            <div
+              className={`font-mono text-[26px] font-bold leading-none tabular-nums ${textAccent}`}
+            >
+              {stats.hitRatePct.toFixed(1)}%
+            </div>
           </div>
         </div>
       </div>
@@ -426,7 +450,12 @@ export function ResultsHistoryTab({
   const marketBreakdown = useMemo(() => {
     return MARKET_ORDER.map((category) => {
       const items = timeframeHistory.filter((h) => h.marketCategory === category);
-      return { category, ...hitRateOf(items) };
+      const hr = hitRateOf(items);
+      const profitUnits = Number(
+        items.reduce((sum, item) => sum + computeHistoryUnits(item), 0).toFixed(2)
+      );
+      const roiPct = hr.decided > 0 ? (profitUnits / hr.decided) * 100 : 0;
+      return { category, ...hr, profitUnits, roiPct };
     });
   }, [timeframeHistory]);
 
@@ -812,10 +841,10 @@ export function ResultsHistoryTab({
           </div>
         </div>
 
-        {/* 2. Hit Rate by Market */}
+        {/* 2. Hit Rate & ROI by Market */}
         <div className="rounded-xl border border-[#E5E9E7] bg-white p-4 shadow-sm space-y-3">
           <h3 className="text-[13px] font-bold text-[#111827]">
-            Hit Rate by Market
+            Market Accuracy &amp; ROI
           </h3>
           <div className="space-y-2.5 text-[12px]">
             {marketBreakdown.map((m) => (
@@ -824,11 +853,25 @@ export function ResultsHistoryTab({
                   <span className="text-[#334155] font-medium truncate">
                     {m.category}
                   </span>
-                  <span className="font-mono font-bold text-[#111827] tabular-nums shrink-0">
+                  <span className="font-mono font-bold text-[#111827] tabular-nums shrink-0 text-[11px]">
                     {m.decided > 0 ? `${m.pct.toFixed(0)}%` : '—'}{' '}
                     <span className="font-normal text-[#94A3B8]">
                       ({m.won}/{m.decided})
                     </span>
+                    {m.decided > 0 && (
+                      <span
+                        className={`ml-1.5 font-semibold ${
+                          m.roiPct > 0
+                            ? 'text-[#15803D]'
+                            : m.roiPct < 0
+                              ? 'text-[#B91C1C]'
+                              : 'text-[#64748B]'
+                        }`}
+                      >
+                        {m.roiPct >= 0 ? '+' : ''}
+                        {m.roiPct.toFixed(0)}%
+                      </span>
+                    )}
                   </span>
                 </div>
                 <div className="h-1.5 rounded-full bg-[#F1F5F9] overflow-hidden">
@@ -1034,8 +1077,27 @@ export function ResultsHistoryTab({
                     <td className="py-2.5 px-3 text-[#475569] whitespace-nowrap">
                       {item.market}
                     </td>
-                    <td className="py-2.5 px-3 text-center font-mono font-bold text-[#111827] tabular-nums whitespace-nowrap">
-                      {formatOddsBadge(item.odds)}
+                    <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                      <div className="font-mono font-bold text-[#111827] tabular-nums">
+                        {formatOddsBadge(item.odds)}
+                      </div>
+                      {(() => {
+                        const u = computeHistoryUnits(item);
+                        return (
+                          <div
+                            className={`font-mono text-[10px] font-semibold tabular-nums ${
+                              u > 0
+                                ? 'text-[#15803D]'
+                                : u < 0
+                                  ? 'text-[#B91C1C]'
+                                  : 'text-[#64748B]'
+                            }`}
+                          >
+                            {u >= 0 ? '+' : ''}
+                            {u.toFixed(2)}u
+                          </div>
+                        );
+                      })()}
                     </td>
                     <td className="py-2.5 px-3 whitespace-nowrap">
                       <span

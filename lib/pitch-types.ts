@@ -39,6 +39,10 @@ export interface SlipLeg {
   fatigueFlag?: boolean;
   lineupStatus: LineupStatus;
   confidencePct: number;
+  edgePct?: number;
+  bookmakersCount?: number;
+  aiVerdict?: 'APPROVE' | 'CAUTION' | 'REJECT';
+  aiNote?: string;
   isCustom?: boolean;
 }
 
@@ -52,6 +56,33 @@ export interface LaneStats {
   bestStreak: number;
   last10: Array<'W' | 'L'>;
   standbyDays: number;
+  unitsStaked?: number;
+  profitUnits?: number;
+  roiPct?: number;
+}
+
+export interface WeeklyRolloutSummary {
+  weekKey: string;
+  safePlaced: number;
+  safeTarget: number;
+  safeCarryoverOpen: number;
+  daily2Placed: number;
+  daily2Target: number;
+  daily2CarryoverOpen: number;
+  bonusSlipsToday: number;
+}
+
+export interface ExtraSlipSummary {
+  id: string;
+  date: string;
+  lane: SlipLane;
+  status: SlipStatus;
+  combinedOdds: number;
+  avgConfidencePct?: number;
+  avgEdgePct?: number;
+  aiVerdict?: 'APPROVE' | 'CAUTION' | 'REJECT';
+  aiNote?: string;
+  legs: SlipLeg[];
 }
 
 export interface HistoryItem {
@@ -65,6 +96,8 @@ export interface HistoryItem {
   odds: number;
   score: string;
   result: 'Won' | 'Lost' | 'Void';
+  profitUnits?: number;
+  isBonus?: boolean;
   reason: string; // Original 1-line pick reason
   outcomeNote: string; // Short "Why it won / missed" note
 }
@@ -87,84 +120,95 @@ export interface CalendarSummary {
 }
 
 /** Raw GitHub `data/state.json` schema */
+export interface RemoteLegJson {
+  id?: string;
+  league: string;
+  match: string;
+  home_rank?: string;
+  away_rank?: string;
+  kickoff_utc: string;
+  market: string;
+  pick?: string;
+  odds: number;
+  reason: string;
+  key_risk?: string;
+  h2h_note?: string;
+  lineup_status?: LineupStatus;
+  home_form?: FormResult[];
+  away_form?: FormResult[];
+  goals_for_home?: number;
+  goals_against_home?: number;
+  goals_for_away?: number;
+  goals_against_away?: number;
+  confidence_pct?: number;
+  edge_pct?: number;
+  bookmakers_count?: number;
+}
+
+export interface RemoteSlipJson {
+  id?: string;
+  date: string;
+  lane?: SlipLane;
+  is_bonus?: boolean;
+  status: SlipStatus;
+  combined_odds: number;
+  avg_confidence_pct?: number;
+  avg_edge_pct?: number;
+  ai_verdict?: 'APPROVE' | 'CAUTION' | 'REJECT';
+  ai_note?: string;
+  legs: RemoteLegJson[];
+}
+
+export interface RemoteLaneStatsJson {
+  hit_rate_pct: number;
+  won: number;
+  lost: number;
+  void: number;
+  avg_odds_landed?: number;
+  current_streak: number;
+  best_streak: number;
+  standby_days?: number;
+  units_staked?: number;
+  profit_units?: number;
+  roi_pct?: number;
+}
+
 export interface RemoteStateJson {
   active_slips: {
-    safe: {
-      date: string;
-      status: SlipStatus;
-      combined_odds: number;
-      legs: Array<{
-        id?: string;
-        league: string;
-        match: string;
-        home_rank?: string;
-        away_rank?: string;
-        kickoff_utc: string;
-        market: string;
-        pick?: string;
-        odds: number;
-        reason: string;
-        lineup_status?: LineupStatus;
-        home_form?: FormResult[];
-        away_form?: FormResult[];
-      }>;
-    } | null;
-    daily2: {
-      date: string;
-      status: SlipStatus;
-      combined_odds: number;
-      legs: Array<{
-        id?: string;
-        league: string;
-        match: string;
-        home_rank?: string;
-        away_rank?: string;
-        kickoff_utc: string;
-        market: string;
-        pick?: string;
-        odds: number;
-        reason: string;
-        lineup_status?: LineupStatus;
-        home_form?: FormResult[];
-        away_form?: FormResult[];
-      }>;
-    } | null;
+    safe: RemoteSlipJson | null;
+    daily2: RemoteSlipJson | null;
   };
+  extra_slips?: RemoteSlipJson[];
   history: Array<{
     id?: string;
     date: string;
     lane: SlipLane;
+    is_bonus?: boolean;
     match: string;
     league?: string;
     market: string;
+    market_category?: string;
     odds: number;
     score?: string;
     result: 'Won' | 'Lost' | 'Void';
+    profit_units?: number;
     reason?: string;
     notes?: string;
   }>;
   stats: {
-    safe: {
-      hit_rate_pct: number;
-      won: number;
-      lost: number;
-      void: number;
-      avg_odds_landed?: number;
-      current_streak: number;
-      best_streak: number;
-      standby_days?: number;
-    };
-    daily2: {
-      hit_rate_pct: number;
-      won: number;
-      lost: number;
-      void: number;
-      avg_odds_landed?: number;
-      current_streak: number;
-      best_streak: number;
-      standby_days?: number;
-    };
+    safe: RemoteLaneStatsJson;
+    daily2: RemoteLaneStatsJson;
   };
+  weekly_rollout?: {
+    week_key: string;
+    safe_placed: number;
+    safe_target: number;
+    safe_carryover_open: number;
+    daily2_placed: number;
+    daily2_target: number;
+    daily2_carryover_open: number;
+    bonus_slips_today: number;
+  } | null;
   last_scan_utc: string;
   api_calls_today: number;
 }
@@ -201,6 +245,8 @@ export interface PitchSlipState {
     }
   >;
   remoteStatsOverride: { safe: LaneStats; daily2: LaneStats } | null;
+  weeklyRollout?: WeeklyRolloutSummary | null;
+  extraSlips?: ExtraSlipSummary[];
   calendarDays: Record<string, CalendarSummary>;
   history: HistoryItem[];
 }

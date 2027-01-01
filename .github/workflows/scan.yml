@@ -17,6 +17,11 @@ on:
           - morning
           - settle
           - auto
+      dry_run:
+        description: 'Test without saving state.json or sending Telegram'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -38,7 +43,9 @@ jobs:
           FOOTBALL_API_KEY: ${{ secrets.FOOTBALL_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           SCAN_MODE: ${{ github.event.inputs.mode || 'auto' }}
+          DRY_RUN: ${{ github.event.inputs.dry_run == 'true' && 'true' || 'false' }}
         run: node scripts/scan.mjs
 
       - name: Commit updated data/state.json

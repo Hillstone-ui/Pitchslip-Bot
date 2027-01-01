@@ -531,6 +531,8 @@ export function PitchSlipApp() {
             safeStatus={bucketData?.safeStatus ?? 'Pending'}
             daily2Legs={daily2Legs}
             daily2Status={bucketData?.daily2Status ?? 'Pending'}
+            weeklyRollout={state.weeklyRollout}
+            extraSlips={state.extraSlips}
             onSetLaneStatus={handleSetLaneStatus}
             onCopyLaneSlip={handleCopyLaneSlip}
             onAskAiLane={handleAskAiLane}

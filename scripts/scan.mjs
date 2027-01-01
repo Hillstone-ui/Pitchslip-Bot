@@ -1,15 +1,18 @@
 /**
- * PitchSlip Live Scanner & Telegram Notifier (Men's Football Only)
- * Zero external dependencies — runs on Node.js 20+ (GitHub Actions free tier).
+ * PitchSlip Live Scanner, Quantitative Scorer, Weekly Rollout & Telegram Notifier
+ * Men's Football Only · Zero external npm dependencies (Node.js 20+)
  *
- * Required environment variables (GitHub Actions Secrets):
- *   FOOTBALL_API_KEY    - API-Football (api-sports.io) key (free tier: 100 req/day)
+ * Required GitHub Actions Secrets:
+ *   FOOTBALL_API_KEY    - API-Football (api-sports.io) key (free tier: 100 req/day, 10 req/min)
  *   TELEGRAM_BOT_TOKEN  - BotFather token
  *   TELEGRAM_CHAT_ID    - Target chat/channel ID
  *
- * Optional environment variables:
+ * Optional GitHub Actions Secrets:
+ *   GEMINI_API_KEY      - Enables optional Gemini second-opinion risk review (gemini-helium)
+ *
+ * Optional env vars:
  *   SCAN_MODE           - "morning" | "settle" | "auto" (default: "auto")
- *   DRY_RUN             - "true" to skip writing/sending Telegram
+ *   DRY_RUN             - "true" to skip saving state.json and sending Telegram
  */
 
 import fs from 'node:fs';
@@ -17,78 +20,89 @@ import path from 'node:path';
 
 const STATE_PATH = path.resolve('data/state.json');
 const API_BASE = 'https://v3.football.api-sports.io';
+const GEMINI_INTERACTIONS_URL = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 
 const FOOTBALL_API_KEY = process.env.FOOTBALL_API_KEY || '';
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
 const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID || '';
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 const SCAN_MODE = (process.env.SCAN_MODE || 'auto').toLowerCase();
 const DRY_RUN = process.env.DRY_RUN === 'true';
+
+// API-Football free-tier safety limits
+const MAX_FREE_ODDS_PAGE = 3;
+const MAX_CALLS_PER_RUN = 28;
+const MAX_CALLS_PER_MINUTE = 8; // Free plan allows 10/min — keep safety margin
+const MAX_PREDICTION_CHECKS = 6;
+const MAX_INJURY_CHECKS = 3;
+const KICKOFF_BUFFER_MIN = 45;
+
+// Weekly rollout budget (balanced-strict discipline)
+const WEEKLY_TARGETS = {
+  safe: 7,
+  daily2: 7,
+};
+const MAX_BONUS_SLIPS_PER_LANE_PER_DAY = 1;
 
 // Major Men's leagues & cups (API-Football league IDs)
 const MENS_LEAGUE_IDS = new Set([
   // UEFA club competitions
-  2, // UEFA Champions League
-  3, // UEFA Europa League
-  848, // UEFA Conference League
+  2, 3, 848,
   // Top 5 European leagues
-  39, // Premier League (England)
-  140, // La Liga (Spain)
-  135, // Serie A (Italy)
-  78, // Bundesliga (Germany)
-  61, // Ligue 1 (France)
+  39, 140, 135, 78, 61,
   // Major European domestic leagues
-  88, // Eredivisie (Netherlands)
-  94, // Primeira Liga (Portugal)
-  179, // Scottish Premiership (Scotland)
-  144, // Jupiler Pro League (Belgium)
-  203, // Süper Lig (Turkey)
-  218, // Bundesliga (Austria)
-  207, // Super League (Switzerland)
-  119, // Superliga (Denmark)
-  103, // Eliteserien (Norway)
-  113, // Allsvenskan (Sweden)
+  88, 94, 179, 144, 203, 218, 207, 119, 103, 113,
   // Strong second-tier leagues
-  40, // Championship (England)
-  141, // La Liga 2 (Spain)
-  136, // Serie B (Italy)
-  79, // 2. Bundesliga (Germany)
-  // Major domestic cups
-  45, // FA Cup (England)
-  48, // EFL Cup (England)
-  143, // Copa del Rey (Spain)
-  137, // Coppa Italia (Italy)
-  81, // DFB-Pokal (Germany)
-  66, // Coupe de France (France)
+  40, 141, 136, 79,
+  // Major domestic cups (down-ranked for rotation risk)
+  45, 48, 143, 137, 81, 66,
   // Global & regional Men's leagues/cups
-  301, // UAE Pro League (UAE)
-  307, // Saudi Pro League (Saudi Arabia)
-  253, // Major League Soccer (USA)
-  71, // Serie A (Brazil)
-  128, // Liga Profesional (Argentina)
-  12, // CAF Champions League
-  20, // CAF Confederation Cup
+  301, 307, 253, 71, 128, 12, 20,
+]);
+
+// Domestic cups penalized for squad rotation risk
+const CUP_LEAGUE_IDS = new Set([45, 48, 143, 137, 81, 66]);
+
+const LEAGUE_PRIORITY = new Map([
+  [2, 1], [39, 2], [140, 3], [135, 4], [78, 5], [61, 6],
+  [3, 7], [848, 8], [88, 9], [94, 10], [40, 11], [179, 12],
+  [144, 13], [203, 14], [307, 15], [301, 16], [141, 17], [136, 18],
+  [79, 19], [253, 20], [71, 21], [128, 22], [218, 23], [207, 24],
+  [119, 25], [103, 26], [113, 27], [12, 28], [20, 29],
+  [45, 40], [48, 41], [143, 42], [137, 43], [81, 44], [66, 45],
 ]);
 
 const EXCLUDED_KEYWORDS = [
-  'women',
-  'woman',
-  'femin',
-  'fem.',
-  'wsl',
-  'nwsl',
-  'u19',
-  'u20',
-  'u21',
-  'u23',
-  'youth',
-  'reserve',
-  'friendly',
+  'women', 'woman', 'femin', 'fem.', 'wsl', 'nwsl',
+  'u19', 'u20', 'u21', 'u23', 'youth', 'reserve', 'friendly',
 ];
 
 let apiCallsUsed = 0;
+const requestTimestamps = [];
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function todayUtcIso() {
   return new Date().toISOString().slice(0, 10);
+}
+
+function isoWeekdayMon1(dateStr) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const day = dt.getUTCDay(); // 0=Sun..6=Sat
+  return day === 0 ? 7 : day; // 1=Mon..7=Sun
+}
+
+function isoWeekKey(dateStr) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const dayNum = dt.getUTCDay() || 7;
+  dt.setUTCDate(dt.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(dt.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((dt - yearStart) / 86400000 + 1) / 7);
+  return `${dt.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
 }
 
 function isMensClubMatch(leagueName, homeName, awayName) {
@@ -96,42 +110,120 @@ function isMensClubMatch(leagueName, homeName, awayName) {
   return !EXCLUDED_KEYWORDS.some((kw) => combined.includes(kw));
 }
 
+function median(values) {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0
+    ? (sorted[mid - 1] + sorted[mid]) / 2
+    : sorted[mid];
+}
+
+function parsePct(val, fallback = 0) {
+  if (val === undefined || val === null) return fallback;
+  const num = Number(String(val).replace('%', '').trim());
+  return Number.isFinite(num) ? num : fallback;
+}
+
+function parseAvg(val, fallback = 1.25) {
+  const num = Number(val);
+  return Number.isFinite(num) && num >= 0 ? num : fallback;
+}
+
+function parseFormArray(formStr) {
+  if (!formStr || typeof formStr !== 'string') return null;
+  const cleaned = formStr
+    .toUpperCase()
+    .replace(/[^WDL]/g, '')
+    .slice(-5);
+  if (cleaned.length === 0) return null;
+  return cleaned.split('');
+}
+
+function formPointsRatio(formArr) {
+  if (!formArr || formArr.length === 0) return 0.5;
+  const pts = formArr.reduce((s, r) => s + (r === 'W' ? 3 : r === 'D' ? 1 : 0), 0);
+  return pts / (formArr.length * 3);
+}
+
+function clamp(n, min, max) {
+  return Math.max(min, Math.min(max, n));
+}
+
+function round2(n) {
+  return Number(Number(n).toFixed(2));
+}
+
+function round1(n) {
+  return Number(Number(n).toFixed(1));
+}
+
+function poissonCdf(lambda, k) {
+  // P(X <= k)
+  let term = Math.exp(-lambda);
+  let sum = term;
+  for (let i = 1; i <= k; i++) {
+    term *= lambda / i;
+    sum += term;
+  }
+  return sum;
+}
+
+function emptyLaneStats() {
+  return {
+    hit_rate_pct: 0,
+    won: 0,
+    lost: 0,
+    void: 0,
+    avg_odds_landed: 0,
+    current_streak: 0,
+    best_streak: 0,
+    standby_days: 0,
+    units_staked: 0,
+    profit_units: 0,
+    roi_pct: 0,
+  };
+}
+
 function loadState() {
   try {
     if (fs.existsSync(STATE_PATH)) {
-      return JSON.parse(fs.readFileSync(STATE_PATH, 'utf8'));
+      const parsed = JSON.parse(fs.readFileSync(STATE_PATH, 'utf8'));
+      return {
+        active_slips: parsed.active_slips || { safe: null, daily2: null },
+        extra_slips: Array.isArray(parsed.extra_slips) ? parsed.extra_slips : [],
+        history: Array.isArray(parsed.history) ? parsed.history : [],
+        stats: parsed.stats || { safe: emptyLaneStats(), daily2: emptyLaneStats() },
+        market_stats: parsed.market_stats || {},
+        weekly_rollout: parsed.weekly_rollout || null,
+        last_scan_utc: parsed.last_scan_utc || new Date().toISOString(),
+        api_calls_today: parsed.api_calls_today || 0,
+        meta: {
+          last_morning_sent_date: parsed.meta?.last_morning_sent_date || '',
+          last_settled_ids: Array.isArray(parsed.meta?.last_settled_ids)
+            ? parsed.meta.last_settled_ids
+            : [],
+          standby_dates: parsed.meta?.standby_dates || { safe: [], daily2: [] },
+        },
+      };
     }
   } catch {
-    // Start fresh if unreadable
+    // Fall back to fresh state
   }
   return {
     active_slips: { safe: null, daily2: null },
+    extra_slips: [],
     history: [],
-    stats: {
-      safe: {
-        hit_rate_pct: 0,
-        won: 0,
-        lost: 0,
-        void: 0,
-        avg_odds_landed: 0,
-        current_streak: 0,
-        best_streak: 0,
-        standby_days: 0,
-      },
-      daily2: {
-        hit_rate_pct: 0,
-        won: 0,
-        lost: 0,
-        void: 0,
-        avg_odds_landed: 0,
-        current_streak: 0,
-        best_streak: 0,
-        standby_days: 0,
-      },
-    },
+    stats: { safe: emptyLaneStats(), daily2: emptyLaneStats() },
+    market_stats: {},
+    weekly_rollout: null,
     last_scan_utc: new Date().toISOString(),
     api_calls_today: 0,
-    meta: { last_morning_sent_date: '', last_settled_ids: [] },
+    meta: {
+      last_morning_sent_date: '',
+      last_settled_ids: [],
+      standby_dates: { safe: [], daily2: [] },
+    },
   };
 }
 
@@ -143,7 +235,21 @@ function saveState(state) {
   fs.writeFileSync(STATE_PATH, JSON.stringify(state, null, 2) + '\n', 'utf8');
 }
 
+async function paceApiRequest() {
+  const now = Date.now();
+  while (requestTimestamps.length > 0 && now - requestTimestamps[0] > 61000) {
+    requestTimestamps.shift();
+  }
+  if (requestTimestamps.length >= MAX_CALLS_PER_MINUTE) {
+    const waitMs = Math.max(500, 61500 - (now - requestTimestamps[0]));
+    console.log(`[API Pacing] Waiting ${Math.ceil(waitMs / 1000)}s to stay under 10 req/min...`);
+    await sleep(waitMs);
+  }
+  requestTimestamps.push(Date.now());
+}
+
 async function apiGetWithPaging(endpoint) {
+  await paceApiRequest();
   apiCallsUsed += 1;
   const res = await fetch(`${API_BASE}${endpoint}`, {
     headers: { 'x-apisports-key': FOOTBALL_API_KEY },
@@ -195,8 +301,13 @@ async function sendTelegram(text) {
   return true;
 }
 
+// ---------------------------------------------------------------------------
+// 1. MULTI-BOOKMAKER CONSENSUS & ODDS EXTRACTION
+// ---------------------------------------------------------------------------
 function extractCandidates(oddsRows, fixtureMap) {
   const candidates = [];
+  const nowMs = Date.now();
+  const minKickoffMs = nowMs + KICKOFF_BUFFER_MIN * 60 * 1000;
 
   for (const row of oddsRows) {
     const fixtureId = row?.fixture?.id;
@@ -206,136 +317,667 @@ function extractCandidates(oddsRows, fixtureMap) {
     const status = fx?.fixture?.status?.short;
     if (status && status !== 'NS' && status !== 'TBD') continue;
 
-    const bookmaker = (row.bookmakers || [])[0];
-    if (!bookmaker || !Array.isArray(bookmaker.bets)) continue;
+    const kickoffUtc = fx.fixture?.date || new Date().toISOString();
+    const kickoffMs = new Date(kickoffUtc).getTime();
+    if (Number.isFinite(kickoffMs) && kickoffMs < minKickoffMs) {
+      continue; // Kickoff buffer guardrail (< 45 min)
+    }
 
+    const leagueId = Number(fx.league?.id);
     const leagueName = fx.league?.name || 'Men’s Football';
     const homeTeam = fx.teams?.home?.name || 'Home';
     const awayTeam = fx.teams?.away?.name || 'Away';
     if (!isMensClubMatch(leagueName, homeTeam, awayTeam)) continue;
 
-    const kickoffUtc = fx.fixture?.date || new Date().toISOString();
+    const isCup = CUP_LEAGUE_IDS.has(leagueId);
+    const bookmakers = Array.isArray(row.bookmakers) ? row.bookmakers : [];
+    if (bookmakers.length === 0) continue;
 
-    for (const bet of bookmaker.bets) {
-      const name = String(bet.name || '');
-      const values = Array.isArray(bet.values) ? bet.values : [];
+    // Collect odds across ALL bookmakers per market
+    const bucket = {
+      dc1x: [], dcX2: [], dc12: [],
+      o15: [], u15: [],
+      bttsYes: [], bttsNo: [],
+      home: [], draw: [], away: [],
+    };
 
-      if (name === 'Double Chance') {
-        const homeDraw = values.find((v) => v.value === 'Home/Draw');
-        const odd = Number(homeDraw?.odd);
-        if (odd >= 1.08 && odd <= 1.45) {
-          candidates.push({
-            id: `api-${fixtureId}-1x`,
-            fixtureId,
-            league: leagueName,
-            match: `${homeTeam} vs ${awayTeam}`,
-            kickoff_utc: kickoffUtc,
-            market: 'Double Chance: 1X',
-            pick: '1X',
-            odds: Number(odd.toFixed(2)),
-            reason: `Home double-chance protection (1X) priced at ${odd.toFixed(2)}.`,
-            lineup_status: 'Expected',
-          });
-        }
-      }
+    for (const bm of bookmakers) {
+      const bets = Array.isArray(bm?.bets) ? bm.bets : [];
+      for (const bet of bets) {
+        const name = String(bet.name || '');
+        const values = Array.isArray(bet.values) ? bet.values : [];
+        const getOdd = (label) => {
+          const found = values.find((v) => String(v.value) === label);
+          const n = Number(found?.odd);
+          return Number.isFinite(n) && n > 1.01 && n < 25 ? n : null;
+        };
 
-      if (name === 'Goals Over/Under') {
-        const o15 = values.find((v) => v.value === 'Over 1.5');
-        const odd = Number(o15?.odd);
-        if (odd >= 1.12 && odd <= 1.42) {
-          candidates.push({
-            id: `api-${fixtureId}-o15`,
-            fixtureId,
-            league: leagueName,
-            match: `${homeTeam} vs ${awayTeam}`,
-            kickoff_utc: kickoffUtc,
-            market: 'Over/Under: Over 1.5',
-            pick: 'O1.5',
-            odds: Number(odd.toFixed(2)),
-            reason: `Goals market (Over 1.5) priced at ${odd.toFixed(2)}.`,
-            lineup_status: 'Expected',
-          });
-        }
-      }
-
-      if (name === 'Both Teams Score') {
-        const yes = values.find((v) => v.value === 'Yes');
-        const odd = Number(yes?.odd);
-        if (odd >= 1.45 && odd <= 1.85) {
-          candidates.push({
-            id: `api-${fixtureId}-btts`,
-            fixtureId,
-            league: leagueName,
-            match: `${homeTeam} vs ${awayTeam}`,
-            kickoff_utc: kickoffUtc,
-            market: 'BTTS: Yes',
-            pick: 'BTTS',
-            odds: Number(odd.toFixed(2)),
-            reason: `Attacking profile supports Both Teams to Score @ ${odd.toFixed(2)}.`,
-            lineup_status: 'Expected',
-          });
-        }
-      }
-
-      if (name === 'Match Winner') {
-        const home = values.find((v) => v.value === 'Home');
-        const odd = Number(home?.odd);
-        if (odd >= 1.28 && odd <= 1.65) {
-          candidates.push({
-            id: `api-${fixtureId}-home`,
-            fixtureId,
-            league: leagueName,
-            match: `${homeTeam} vs ${awayTeam}`,
-            kickoff_utc: kickoffUtc,
-            market: '1X2: Home Win',
-            pick: 'Home',
-            odds: Number(odd.toFixed(2)),
-            reason: `Strong home favorite priced at ${odd.toFixed(2)}.`,
-            lineup_status: 'Expected',
-          });
+        if (name === 'Double Chance') {
+          const v1x = getOdd('Home/Draw');
+          const vx2 = getOdd('Draw/Away');
+          const v12 = getOdd('Home/Away');
+          if (v1x) bucket.dc1x.push(v1x);
+          if (vx2) bucket.dcX2.push(vx2);
+          if (v12) bucket.dc12.push(v12);
+        } else if (name === 'Goals Over/Under') {
+          const vo = getOdd('Over 1.5');
+          const vu = getOdd('Under 1.5');
+          if (vo) bucket.o15.push(vo);
+          if (vu) bucket.u15.push(vu);
+        } else if (name === 'Both Teams Score') {
+          const vy = getOdd('Yes');
+          const vn = getOdd('No');
+          if (vy) bucket.bttsYes.push(vy);
+          if (vn) bucket.bttsNo.push(vn);
+        } else if (name === 'Match Winner') {
+          const vh = getOdd('Home');
+          const vd = getOdd('Draw');
+          const va = getOdd('Away');
+          if (vh) bucket.home.push(vh);
+          if (vd) bucket.draw.push(vd);
+          if (va) bucket.away.push(va);
         }
       }
     }
+
+    const pushMarket = ({
+      suffix, market, marketCategory, pick, oddsList, oppLists, minOdd, maxOdd,
+    }) => {
+      if (oddsList.length === 0) return;
+      const med = median(oddsList);
+      if (med < minOdd || med > maxOdd) return;
+
+      const bestRaw = Math.max(...oddsList);
+      // Protect against bad outlier lines from single stale bookmaker
+      const outlierFlag = oddsList.length >= 3 && bestRaw > med * 1.18;
+      const selectedOdd = outlierFlag ? med : Math.min(bestRaw, med * 1.06);
+
+      // Compute vig-adjusted fair implied probability when complementary sides exist
+      let fairImplied = 1 / med;
+      const oppMedians = (oppLists || [])
+        .filter((arr) => arr.length > 0)
+        .map((arr) => median(arr));
+
+      if (oppLists && oppMedians.length === oppLists.length) {
+        const rawSum = 1 / med + oppMedians.reduce((s, o) => s + 1 / o, 0);
+        if (rawSum > 0.9 && rawSum < 1.35) {
+          fairImplied = (1 / med) / rawSum;
+        }
+      } else if (suffix === '1x' && bucket.away.length > 0) {
+        // Complement of 1X is Away Win
+        const awayMed = median(bucket.away);
+        const rawSum = 1 / med + 1 / awayMed;
+        if (rawSum > 0.95 && rawSum < 1.25) {
+          fairImplied = (1 / med) / rawSum;
+        }
+      }
+
+      candidates.push({
+        id: `api-${fixtureId}-${suffix}`,
+        fixtureId,
+        leagueId,
+        league: leagueName,
+        isCup,
+        match: `${homeTeam} vs ${awayTeam}`,
+        homeTeam,
+        awayTeam,
+        kickoff_utc: kickoffUtc,
+        market,
+        market_category: marketCategory,
+        pick,
+        odds: round2(selectedOdd),
+        median_odds: round2(med),
+        best_odds: round2(bestRaw),
+        bookmakers_count: oddsList.length,
+        outlier_filtered: outlierFlag,
+        implied_prob_pct: round1((1 / selectedOdd) * 100),
+        fair_prob_pct: round1(fairImplied * 100),
+        reason: `${market} priced at ${round2(selectedOdd).toFixed(2)} across ${oddsList.length} bookmaker(s).`,
+        lineup_status: 'Expected',
+        confidence_pct: Math.round(fairImplied * 100),
+        edge_pct: 0,
+        score: Math.round(fairImplied * 100),
+        has_prediction: false,
+      });
+    };
+
+    pushMarket({
+      suffix: '1x',
+      market: 'Double Chance: 1X',
+      marketCategory: 'Double Chance',
+      pick: '1X',
+      oddsList: bucket.dc1x,
+      oppLists: null,
+      minOdd: 1.08,
+      maxOdd: 1.48,
+    });
+
+    pushMarket({
+      suffix: 'o15',
+      market: 'Over/Under: Over 1.5',
+      marketCategory: 'Over 1.5 Goals',
+      pick: 'O1.5',
+      oddsList: bucket.o15,
+      oppLists: [bucket.u15],
+      minOdd: 1.12,
+      maxOdd: 1.45,
+    });
+
+    pushMarket({
+      suffix: 'btts',
+      market: 'BTTS: Yes',
+      marketCategory: 'BTTS',
+      pick: 'BTTS',
+      oddsList: bucket.bttsYes,
+      oppLists: [bucket.bttsNo],
+      minOdd: 1.45,
+      maxOdd: 1.92,
+    });
+
+    pushMarket({
+      suffix: 'home',
+      market: '1X2: Home Win',
+      marketCategory: 'Match Winner',
+      pick: 'Home',
+      oddsList: bucket.home,
+      oppLists: [bucket.draw, bucket.away],
+      minOdd: 1.22,
+      maxOdd: 1.72,
+    });
   }
 
   return candidates;
 }
 
-function pickCombo(candidates, minOdds, maxOdds, excludeFixtures = new Set()) {
-  const target = (minOdds + maxOdds) / 2;
-  const usable = candidates.filter((c) => !excludeFixtures.has(c.fixtureId));
+// ---------------------------------------------------------------------------
+// 2. ODDS FETCHING (FREE-TIER SAFE)
+// ---------------------------------------------------------------------------
+async function fetchTargetOdds(dateStr, filteredFixtures) {
+  if (filteredFixtures.length === 0) return [];
 
-  // Prefer single leg inside target range
+  const prioritized = [...filteredFixtures].sort((a, b) => {
+    const pa = LEAGUE_PRIORITY.get(Number(a.league?.id)) ?? 99;
+    const pb = LEAGUE_PRIORITY.get(Number(b.league?.id)) ?? 99;
+    return pa - pb;
+  });
+
+  const allOddsRows = [];
+  let calls = 0;
+
+  if (prioritized.length <= 6) {
+    for (const fx of prioritized) {
+      if (apiCallsUsed >= MAX_CALLS_PER_RUN - MAX_PREDICTION_CHECKS) break;
+      calls += 1;
+      try {
+        const rows = await apiGet(`/odds?fixture=${fx.fixture.id}`);
+        allOddsRows.push(...rows);
+      } catch (err) {
+        console.warn(`[Scan] Skipping fixture ${fx.fixture.id} odds: ${err.message}`);
+      }
+    }
+    console.log(
+      `[Scan] Checked odds for ${calls} fixture(s) directly → ${allOddsRows.length} odds entries.`
+    );
+    return allOddsRows;
+  }
+
+  // Larger slates: group by league + season, sorted by league priority (non-cups first)
+  const leagueGroups = new Map();
+  for (const fx of prioritized) {
+    const leagueId = fx.league?.id;
+    const season = fx.league?.season;
+    if (!leagueId || !season) continue;
+    const key = `${leagueId}:${season}`;
+    if (!leagueGroups.has(key)) {
+      leagueGroups.set(key, { leagueId, season });
+    }
+  }
+
+  for (const { leagueId, season } of [...leagueGroups.values()].slice(0, 8)) {
+    if (apiCallsUsed >= MAX_CALLS_PER_RUN - MAX_PREDICTION_CHECKS - 2) break;
+    calls += 1;
+    try {
+      const first = await apiGetWithPaging(
+        `/odds?date=${dateStr}&league=${leagueId}&season=${season}&page=1`
+      );
+      allOddsRows.push(...first.response);
+      const maxPages = Math.min(first.total, MAX_FREE_ODDS_PAGE);
+      for (let p = 2; p <= maxPages; p++) {
+        if (apiCallsUsed >= MAX_CALLS_PER_RUN - MAX_PREDICTION_CHECKS - 2) break;
+        calls += 1;
+        const nextPage = await apiGetWithPaging(
+          `/odds?date=${dateStr}&league=${leagueId}&season=${season}&page=${p}`
+        );
+        allOddsRows.push(...nextPage.response);
+      }
+    } catch (err) {
+      console.warn(`[Scan] Skipping league ${leagueId} odds: ${err.message}`);
+    }
+  }
+
+  console.log(
+    `[Scan] Checked ${calls} league odds request(s) (max page ${MAX_FREE_ODDS_PAGE}) → ${allOddsRows.length} odds entries.`
+  );
+  return allOddsRows;
+}
+
+// ---------------------------------------------------------------------------
+// 3. REAL /predictions & /injuries SCORING ENGINE
+// ---------------------------------------------------------------------------
+async function enrichWithPredictions(candidates) {
+  if (candidates.length === 0) return candidates;
+
+  // Group candidates by fixture and shortlist best fixtures for deep stats check
+  const byFixture = new Map();
+  for (const c of candidates) {
+    const existing = byFixture.get(c.fixtureId) || {
+      fixtureId: c.fixtureId,
+      isCup: c.isCup,
+      leaguePriority: LEAGUE_PRIORITY.get(c.leagueId) ?? 99,
+      maxBooks: 0,
+      marketCount: 0,
+    };
+    existing.maxBooks = Math.max(existing.maxBooks, c.bookmakers_count);
+    existing.marketCount += 1;
+    byFixture.set(c.fixtureId, existing);
+  }
+
+  const shortlistedIds = [...byFixture.values()]
+    .sort((a, b) => {
+      if (a.isCup !== b.isCup) return a.isCup ? 1 : -1;
+      if (a.maxBooks !== b.maxBooks) return b.maxBooks - a.maxBooks;
+      if (a.leaguePriority !== b.leaguePriority) return a.leaguePriority - b.leaguePriority;
+      return b.marketCount - a.marketCount;
+    })
+    .slice(0, MAX_PREDICTION_CHECKS)
+    .map((f) => f.fixtureId);
+
+  const predMap = new Map();
+  for (const fixtureId of shortlistedIds) {
+    if (apiCallsUsed >= MAX_CALLS_PER_RUN - 2) break;
+    try {
+      const rows = await apiGet(`/predictions?fixture=${fixtureId}`);
+      if (rows[0]) predMap.set(fixtureId, rows[0]);
+    } catch (err) {
+      console.warn(`[Predictions] Skipping fixture ${fixtureId}: ${err.message}`);
+    }
+  }
+  console.log(`[Predictions] Loaded real stats for ${predMap.size}/${shortlistedIds.length} shortlisted fixture(s).`);
+
+  // Optional injuries check on top 3 fixtures with predictions
+  const injuryMap = new Map();
+  for (const fixtureId of [...predMap.keys()].slice(0, MAX_INJURY_CHECKS)) {
+    if (apiCallsUsed >= MAX_CALLS_PER_RUN) break;
+    try {
+      const rows = await apiGet(`/injuries?fixture=${fixtureId}`);
+      if (Array.isArray(rows) && rows.length > 0) {
+        injuryMap.set(fixtureId, rows);
+      }
+    } catch (err) {
+      console.warn(`[Injuries] Skipping fixture ${fixtureId}: ${err.message}`);
+    }
+  }
+  if (injuryMap.size > 0) {
+    console.log(`[Injuries] Checked absences for ${injuryMap.size} fixture(s).`);
+  }
+
+  // Score every candidate using real API-Football stats
+  return candidates.map((c) => {
+    const pred = predMap.get(c.fixtureId);
+    const injuries = injuryMap.get(c.fixtureId) || [];
+    const injuryCount = injuries.length;
+    const keyInjuryNames = injuries
+      .slice(0, 2)
+      .map((i) => i.player?.name)
+      .filter(Boolean);
+
+    const cupPenalty = c.isCup ? 8 : 0;
+    const injuryPenalty = injuryCount >= 5 ? 8 : injuryCount >= 3 ? 4 : 0;
+
+    if (!pred) {
+      // No prediction data available — keep conservative score
+      const baseConf = clamp(c.fair_prob_pct - 6 - cupPenalty, 25, 72);
+      return {
+        ...c,
+        confidence_pct: Math.round(baseConf),
+        edge_pct: 0,
+        score: Math.round(baseConf),
+        key_risk: c.isCup
+          ? 'Domestic cup rotation risk; stats unavailable.'
+          : 'Pre-match prediction feed unavailable; consensus odds only.',
+      };
+    }
+
+    const homePct = parsePct(pred.predictions?.percent?.home, 38) / 100;
+    const drawPct = parsePct(pred.predictions?.percent?.draw, 28) / 100;
+    const awayPct = parsePct(pred.predictions?.percent?.away, 34) / 100;
+
+    const homeTeamData = pred.teams?.home || {};
+    const awayTeamData = pred.teams?.away || {};
+
+    const hFormArr =
+      parseFormArray(homeTeamData.league?.form) ||
+      parseFormArray(homeTeamData.last_5?.form) ||
+      null;
+    const aFormArr =
+      parseFormArray(awayTeamData.league?.form) ||
+      parseFormArray(awayTeamData.last_5?.form) ||
+      null;
+
+    const hGF = parseAvg(
+      homeTeamData.league?.goals?.for?.average?.total ??
+        homeTeamData.last_5?.goals?.for?.average,
+      1.4
+    );
+    const hGA = parseAvg(
+      homeTeamData.league?.goals?.against?.average?.total ??
+        homeTeamData.last_5?.goals?.against?.average,
+      1.15
+    );
+    const aGF = parseAvg(
+      awayTeamData.league?.goals?.for?.average?.total ??
+        awayTeamData.last_5?.goals?.for?.average,
+      1.2
+    );
+    const aGA = parseAvg(
+      awayTeamData.league?.goals?.against?.average?.total ??
+        awayTeamData.last_5?.goals?.against?.average,
+      1.35
+    );
+
+    const compAttHome = parsePct(pred.comparison?.att?.home, 50) / 100;
+    const compDefHome = parsePct(pred.comparison?.def?.home, 50) / 100;
+    const compFormHome = parsePct(pred.comparison?.form?.home, 50) / 100;
+
+    // H2H analysis
+    const h2hRows = Array.isArray(pred.h2h) ? pred.h2h.slice(0, 6) : [];
+    let h2hH = 0, h2hD = 0, h2hA = 0, h2hBtts = 0, h2hO15 = 0;
+    for (const m of h2hRows) {
+      const hg = Number(m.goals?.home ?? 0);
+      const ag = Number(m.goals?.away ?? 0);
+      if (hg > 0 && ag > 0) h2hBtts += 1;
+      if (hg + ag >= 2) h2hO15 += 1;
+      const homeWasSame = m.teams?.home?.name === c.homeTeam;
+      if (hg === ag) h2hD += 1;
+      else if ((hg > ag && homeWasSame) || (ag > hg && !homeWasSame)) h2hH += 1;
+      else h2hA += 1;
+    }
+    const h2hNote =
+      h2hRows.length > 0
+        ? `Last ${h2hRows.length} H2H: ${h2hH}W-${h2hD}D-${h2hA}L (O1.5: ${h2hO15}/${h2hRows.length}, BTTS: ${h2hBtts}/${h2hRows.length}).`
+        : 'Limited recent H2H history.';
+
+    // Market-specific statistical probability model
+    const lambdaHome = clamp((hGF + aGA) / 2, 0.35, 3.6);
+    const lambdaAway = clamp((aGF + hGA) / 2, 0.25, 3.2);
+    const lambdaTotal = lambdaHome + lambdaAway;
+
+    const hFormRatio = formPointsRatio(hFormArr);
+    const aFormRatio = formPointsRatio(aFormArr);
+    const formSwing = (hFormRatio - aFormRatio) * 0.06;
+
+    let modelProb = c.fair_prob_pct / 100;
+    let marketReason = '';
+
+    if (c.pick === '1X') {
+      const base = homePct + drawPct;
+      const compAdj = ((compDefHome + compFormHome - 1) * 0.05) + formSwing * 0.5;
+      modelProb = clamp(base * 0.68 + (c.fair_prob_pct / 100) * 0.32 + compAdj, 0.45, 0.94);
+      marketReason = `1X model ${(modelProb * 100).toFixed(0)}% (H ${Math.round(homePct * 100)}% / D ${Math.round(drawPct * 100)}%, avg ${hGF.toFixed(1)}–${hGA.toFixed(1)} goals).`;
+    } else if (c.pick === 'Home') {
+      const compAdj = ((compAttHome + compDefHome - 1) * 0.06) + formSwing * 0.7;
+      modelProb = clamp(homePct * 0.62 + (c.fair_prob_pct / 100) * 0.38 + compAdj, 0.35, 0.9);
+      marketReason = `Home win model ${(modelProb * 100).toFixed(0)}% (${Math.round(compAttHome * 100)}% att rating, ${c.homeTeam} ${hGF.toFixed(1)} GF/g).`;
+    } else if (c.pick === 'O1.5') {
+      const poissonO15 = 1 - poissonCdf(lambdaTotal, 1);
+      const h2hBoost = h2hRows.length >= 3 ? (h2hO15 / h2hRows.length - 0.7) * 0.06 : 0;
+      modelProb = clamp(poissonO15 * 0.65 + (c.fair_prob_pct / 100) * 0.35 + h2hBoost, 0.45, 0.95);
+      marketReason = `Expected ${lambdaTotal.toFixed(2)} goals (Poisson O1.5 ${(poissonO15 * 100).toFixed(0)}%, avg ${hGF.toFixed(1)}/${aGF.toFixed(1)} scored).`;
+    } else if (c.pick === 'BTTS') {
+      const pH = 1 - Math.exp(-lambdaHome);
+      const pA = 1 - Math.exp(-lambdaAway);
+      const poissonBtts = pH * pA;
+      const h2hBoost = h2hRows.length >= 3 ? (h2hBtts / h2hRows.length - 0.5) * 0.08 : 0;
+      modelProb = clamp(poissonBtts * 0.62 + (c.fair_prob_pct / 100) * 0.38 + h2hBoost, 0.28, 0.85);
+      marketReason = `Both-score Poisson ${(poissonBtts * 100).toFixed(0)}% (xG proxy ${lambdaHome.toFixed(2)} vs ${lambdaAway.toFixed(2)}).`;
+    }
+
+    const edgePct = (modelProb - c.fair_prob_pct / 100) * 100;
+    const consensusBonus = Math.min(4, Math.max(0, c.bookmakers_count - 1));
+    const confidenceScore = clamp(
+      modelProb * 86 + clamp(edgePct, -8, 12) * 1.4 + consensusBonus - cupPenalty - injuryPenalty,
+      25,
+      96
+    );
+
+    const risks = [];
+    if (c.isCup) risks.push('Domestic cup rotation risk');
+    if (injuryCount > 0) {
+      risks.push(
+        `${injuryCount} listed absence(s)${keyInjuryNames.length ? ` (${keyInjuryNames.join(', ')})` : ''}`
+      );
+    }
+    if (edgePct < -1) risks.push(`Tight pricing (${edgePct.toFixed(1)}% vs fair)`);
+    if (c.outlier_filtered) risks.push('Outlier bookmaker price capped to consensus');
+    if (pred.predictions?.advice && String(pred.predictions.advice).length < 70) {
+      risks.push(`Feed note: ${pred.predictions.advice}`);
+    }
+
+    return {
+      ...c,
+      has_prediction: true,
+      model_prob_pct: round1(modelProb * 100),
+      edge_pct: round1(edgePct),
+      confidence_pct: Math.round(confidenceScore),
+      score: Math.round(confidenceScore + edgePct * 1.8),
+      goals_for_home: round2(hGF),
+      goals_against_home: round2(hGA),
+      goals_for_away: round2(aGF),
+      goals_against_away: round2(aGA),
+      home_form: hFormArr || ['W', 'D', 'W', 'D', 'L'],
+      away_form: aFormArr || ['D', 'L', 'W', 'D', 'L'],
+      h2h_note: h2hNote,
+      reason: marketReason,
+      key_risk: risks.length > 0 ? risks.join(' · ') : 'Confirm starting XI 60 minutes before kickoff.',
+      lineup_status: injuryCount > 0 ? 'Unconfirmed' : 'Expected',
+    };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 4. STRICT-BALANCED LANE SELECTION & WEEKLY ROLLOUT
+// ---------------------------------------------------------------------------
+function pickBestCombo(candidates, opts) {
+  const {
+    minOdds,
+    maxOdds,
+    allowedPicks,
+    minLegConfidence,
+    minAvgEdge,
+    maxSingleHomeOdd,
+    excludeFixtures = new Set(),
+  } = opts;
+
+  const targetMid = (minOdds + maxOdds) / 2;
+  const usable = candidates.filter((c) => {
+    if (excludeFixtures.has(c.fixtureId)) return false;
+    if (allowedPicks && !allowedPicks.has(c.pick)) return false;
+    if (maxSingleHomeOdd && c.pick === 'Home' && c.odds > maxSingleHomeOdd) return false;
+    if (c.confidence_pct < minLegConfidence) return false;
+    // Fallback discipline if predictions weren't returned: require >= 2 bookmakers
+    if (!c.has_prediction && c.bookmakers_count < 2) return false;
+    return true;
+  });
+
   let best = null;
-  let bestDiff = Infinity;
+  let bestRank = -Infinity;
 
+  // Evaluate single legs
   for (const leg of usable) {
     if (leg.odds >= minOdds && leg.odds <= maxOdds) {
-      const diff = Math.abs(leg.odds - target);
-      if (diff < bestDiff) {
+      if (leg.edge_pct < minAvgEdge) continue;
+      const distPenalty = Math.abs(leg.odds - targetMid) * 28;
+      const rank = leg.score + (leg.has_prediction ? 10 : 0) - distPenalty;
+      if (rank > bestRank) {
         best = [leg];
-        bestDiff = diff;
+        bestRank = rank;
       }
     }
   }
 
-  // Try 2-leg combinations across distinct fixtures
-  const capped = usable.slice(0, 60);
+  // Evaluate 2-leg combos across distinct fixtures
+  const capped = [...usable].sort((a, b) => b.score - a.score).slice(0, 40);
   for (let i = 0; i < capped.length; i++) {
     for (let j = i + 1; j < capped.length; j++) {
       if (capped[i].fixtureId === capped[j].fixtureId) continue;
       const combined = capped[i].odds * capped[j].odds;
-      if (combined >= minOdds && combined <= maxOdds) {
-        const diff = Math.abs(combined - target);
-        if (diff < bestDiff) {
-          best = [capped[i], capped[j]];
-          bestDiff = diff;
-        }
+      if (combined < minOdds || combined > maxOdds) continue;
+
+      const avgEdge = (capped[i].edge_pct + capped[j].edge_pct) / 2;
+      if (avgEdge < minAvgEdge) continue;
+
+      const avgScore = (capped[i].score + capped[j].score) / 2;
+      const distPenalty = Math.abs(combined - targetMid) * 28;
+      const hasBothPred = capped[i].has_prediction && capped[j].has_prediction ? 8 : 0;
+      const rank = avgScore + hasBothPred - distPenalty;
+      if (rank > bestRank) {
+        best = [capped[i], capped[j]];
+        bestRank = rank;
       }
     }
   }
 
   return best;
+}
+
+function buildSlipObject(dateStr, lane, legs, isBonus = false) {
+  if (!legs || legs.length === 0) return null;
+  const cleanLeg = ({ fixtureId: _f, leagueId: _l, isCup: _c, score: _s, has_prediction: _hp, ...rest }) => rest;
+  const combinedOdds = round2(legs.reduce((acc, l) => acc * l.odds, 1));
+  const avgConfidence = Math.round(legs.reduce((acc, l) => acc + l.confidence_pct, 0) / legs.length);
+  const avgEdge = round1(legs.reduce((acc, l) => acc + l.edge_pct, 0) / legs.length);
+
+  return {
+    id: isBonus ? `${dateStr}-${lane}-bonus` : `${dateStr}-${lane}`,
+    date: dateStr,
+    lane,
+    is_bonus: isBonus,
+    status: 'Pending',
+    combined_odds: combinedOdds,
+    avg_confidence_pct: avgConfidence,
+    avg_edge_pct: avgEdge,
+    legs: legs.map(cleanLeg),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 5. OPTIONAL GEMINI SECOND-OPINION REVIEW (Interactions API REST)
+// ---------------------------------------------------------------------------
+async function runGeminiReview(slipsToReview) {
+  if (!GEMINI_API_KEY || slipsToReview.length === 0) {
+    if (!GEMINI_API_KEY) {
+      console.log('[Gemini] GEMINI_API_KEY not set — math & stats engine running standalone.');
+    }
+    return new Map();
+  }
+
+  const summaries = slipsToReview
+    .map((s) => {
+      const legsText = s.legs
+        .map(
+          (l) =>
+            `${l.match} (${l.league}) | ${l.market} @ ${l.odds.toFixed(2)} | Conf ${l.confidence_pct}% | Edge ${l.edge_pct >= 0 ? '+' : ''}${l.edge_pct.toFixed(1)}% | Books ${l.bookmakers_count} | ${l.reason} | Risk: ${l.key_risk}`
+        )
+        .join(' ; ');
+      return `Slot "${s.id}" (${s.lane === 'safe' ? 'Safe Anchor' : 'Daily 2.00'}${s.is_bonus ? ' BONUS CARRYOVER' : ''}, combined ${s.combined_odds.toFixed(2)}): ${legsText}`;
+    })
+    .join('\n');
+
+  const payload = {
+    model: 'gemini-helium',
+    system_instruction:
+      'You are a disciplined Men’s football risk reviewer. Audit shortlisted picks for hidden risks (cup rotation, tight/negative edge, outlier odds, conflicting stats). Return APPROVE for solid picks, CAUTION for acceptable picks with a clear caveat, or REJECT only if there is a clear serious flaw. Keep summaries under 18 words.',
+    input: `Review these candidate slips and return JSON:\n\n${summaries}`,
+    generation_config: { thinking_level: 'low' },
+    response_format: {
+      type: 'text',
+      mime_type: 'application/json',
+      schema: {
+        type: 'object',
+        properties: {
+          reviews: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                slot: { type: 'string' },
+                verdict: { type: 'string', enum: ['APPROVE', 'CAUTION', 'REJECT'] },
+                summary: { type: 'string' },
+              },
+              required: ['slot', 'verdict', 'summary'],
+            },
+          },
+        },
+        required: ['reviews'],
+      },
+    },
+    store: false,
+  };
+
+  try {
+    const res = await fetch(GEMINI_INTERACTIONS_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': GEMINI_API_KEY,
+        'User-Agent': 'aistudio-build',
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      console.warn(`[Gemini] Skipped review (HTTP ${res.status}): ${errText.slice(0, 160)}`);
+      return new Map();
+    }
+
+    const data = await res.json();
+    let outputText = data.output_text;
+    if (!outputText && Array.isArray(data.steps)) {
+      const trailing = [...data.steps].reverse().find((st) => st.type === 'model_output');
+      if (trailing && Array.isArray(trailing.content)) {
+        outputText = trailing.content
+          .filter((b) => b.type === 'text')
+          .map((b) => b.text)
+          .join('');
+      }
+    }
+
+    if (!outputText) return new Map();
+    const parsed = JSON.parse(outputText.trim());
+    const map = new Map();
+    for (const r of parsed.reviews || []) {
+      if (r.slot && r.verdict) {
+        map.set(r.slot, { verdict: r.verdict, summary: String(r.summary || '').slice(0, 140) });
+      }
+    }
+    console.log(`[Gemini] Reviewed ${map.size} shortlisted slip(s).`);
+    return map;
+  } catch (err) {
+    console.warn(`[Gemini] Review skipped due to error: ${err.message}`);
+    return new Map();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 6. SETTLEMENT, FLAT-UNIT ROI & MARKET STATS
+// ---------------------------------------------------------------------------
+function inferMarketCategory(market) {
+  const m = String(market || '').toLowerCase();
+  if (m.includes('btts') || m.includes('both teams')) return 'BTTS';
+  if (m.includes('over') || m.includes('o1.5') || m.includes('goals')) return 'Over 1.5 Goals';
+  if (m.includes('1x') || m.includes('x2') || m.includes('double')) return 'Double Chance';
+  return 'Match Winner';
 }
 
 function evaluateLegResult(leg, fixture) {
@@ -364,20 +1006,32 @@ function evaluateLegResult(leg, fixture) {
   return { status: won ? 'Won' : 'Lost', score };
 }
 
-function recalcLaneStats(history, lane) {
-  const items = history.filter((h) => h.lane === lane);
+function calcRoiMetrics(items) {
   const wonItems = items.filter((h) => h.result === 'Won');
   const won = wonItems.length;
   const lost = items.filter((h) => h.result === 'Lost').length;
   const voided = items.filter((h) => h.result === 'Void').length;
-  const decided = won + lost;
-  const hit_rate_pct = decided > 0 ? Number(((won / decided) * 100).toFixed(1)) : 0;
+  const units_staked = won + lost;
+  const profit_units = round2(
+    items.reduce((sum, h) => {
+      if (h.result === 'Won') return sum + ((Number(h.odds) || 1) - 1);
+      if (h.result === 'Lost') return sum - 1;
+      return sum;
+    }, 0)
+  );
+  const roi_pct = units_staked > 0 ? round1((profit_units / units_staked) * 100) : 0;
+  const hit_rate_pct = units_staked > 0 ? round1((won / units_staked) * 100) : 0;
   const avg_odds_landed =
     wonItems.length > 0
-      ? Number(
-          (wonItems.reduce((s, h) => s + (Number(h.odds) || 0), 0) / wonItems.length).toFixed(2)
-        )
+      ? round2(wonItems.reduce((s, h) => s + (Number(h.odds) || 0), 0) / wonItems.length)
       : 0;
+
+  return { won, lost, void: voided, units_staked, profit_units, roi_pct, hit_rate_pct, avg_odds_landed };
+}
+
+function recalcLaneStats(history, lane, standbyDaysCount = 0) {
+  const items = history.filter((h) => h.lane === lane);
+  const metrics = calcRoiMetrics(items);
 
   const chrono = [...items]
     .filter((h) => h.result === 'Won' || h.result === 'Lost')
@@ -401,52 +1055,73 @@ function recalcLaneStats(history, lane) {
   }
 
   return {
-    hit_rate_pct,
-    won,
-    lost,
-    void: voided,
-    avg_odds_landed,
+    ...metrics,
     current_streak,
     best_streak,
-    standby_days: 0,
+    standby_days: standbyDaysCount,
   };
 }
 
-function formatSlipTelegram(dateStr, laneTitle, slip) {
-  if (!slip || !slip.legs || slip.legs.length === 0) {
-    return `⚽ PitchSlip · ${laneTitle} (${dateStr})\nStandby — no qualified picks today.`;
+function recalcMarketStats(history) {
+  const categories = ['Double Chance', 'Over 1.5 Goals', 'BTTS', 'Match Winner'];
+  const out = {};
+  for (const cat of categories) {
+    const items = history.filter(
+      (h) => (h.market_category || inferMarketCategory(h.market)) === cat
+    );
+    out[cat] = calcRoiMetrics(items);
   }
-  const lines = slip.legs.map(
-    (l, i) =>
-      `${i + 1}. [${l.league}] ${l.match}\n   Pick: ${l.market} @ ${Number(l.odds).toFixed(2)}`
-  );
-  return [
-    `⚽ PitchSlip · ${laneTitle} (${dateStr})`,
-    '',
-    ...lines,
-    '',
-    `Combined Odds: ${Number(slip.combined_odds).toFixed(2)}`,
-  ].join('\n');
+  return out;
 }
 
 async function runSettle(state) {
   const settledMessages = [];
-  const meta = state.meta || { last_morning_sent_date: '', last_settled_ids: [] };
+  const meta = state.meta || {
+    last_morning_sent_date: '',
+    last_settled_ids: [],
+    standby_dates: { safe: [], daily2: [] },
+  };
   const settledSet = new Set(meta.last_settled_ids || []);
 
+  // Collect all pending slips (primary + carryover bonus slips)
+  const pendingTargets = [];
   for (const lane of ['safe', 'daily2']) {
-    const slip = state.active_slips?.[lane];
-    if (!slip || slip.status !== 'Pending' || !Array.isArray(slip.legs)) continue;
+    const s = state.active_slips?.[lane];
+    if (s && s.status === 'Pending' && Array.isArray(s.legs)) {
+      pendingTargets.push({ slip: s, lane, histId: `slip-${s.date}-${lane}` });
+    }
+  }
+  if (Array.isArray(state.extra_slips)) {
+    state.extra_slips.forEach((s, idx) => {
+      if (s && s.status === 'Pending' && Array.isArray(s.legs)) {
+        const lane = s.lane === 'daily2' ? 'daily2' : 'safe';
+        pendingTargets.push({
+          slip: s,
+          lane,
+          histId: s.id || `slip-${s.date}-${lane}-b${idx}`,
+        });
+      }
+    });
+  }
 
-    const fixtureIds = slip.legs
-      .map((l) => String(l.id || '').match(/^api-(\d+)-/)?.[1])
-      .filter(Boolean);
-    if (fixtureIds.length === 0) continue;
+  // Batch all fixture IDs into a single /fixtures?ids=... call to save API quota
+  const allFixtureIds = [
+    ...new Set(
+      pendingTargets.flatMap((t) =>
+        t.slip.legs
+          .map((l) => String(l.id || '').match(/^api-(\d+)-/)?.[1])
+          .filter(Boolean)
+      )
+    ),
+  ];
 
-    const uniqueIds = [...new Set(fixtureIds)];
-    const fixtures = await apiGet(`/fixtures?ids=${uniqueIds.join('-')}`);
-    const byId = new Map(fixtures.map((f) => [String(f.fixture?.id), f]));
+  let byId = new Map();
+  if (allFixtureIds.length > 0) {
+    const fixtures = await apiGet(`/fixtures?ids=${allFixtureIds.slice(0, 20).join('-')}`);
+    byId = new Map(fixtures.map((f) => [String(f.fixture?.id), f]));
+  }
 
+  for (const { slip, lane, histId } of pendingTargets) {
     const legResults = slip.legs.map((leg) => {
       const fxId = String(leg.id || '').match(/^api-(\d+)-/)?.[1];
       const fx = fxId ? byId.get(fxId) : null;
@@ -459,9 +1134,11 @@ async function runSettle(state) {
     const allVoid = legResults.every((r) => r.status === 'Void');
     const finalStatus = hasLoss ? 'Lost' : allVoid ? 'Void' : 'Won';
     const scoreStr = legResults.map((r) => r.score || '—').join(' · ');
+    const oddsNum = Number(slip.combined_odds) || 1;
+    const profitUnits =
+      finalStatus === 'Won' ? round2(oddsNum - 1) : finalStatus === 'Lost' ? -1 : 0;
 
     slip.status = finalStatus;
-    const histId = `slip-${slip.date}-${lane}`;
 
     if (!settledSet.has(histId)) {
       state.history = state.history.filter((h) => h.id !== histId);
@@ -469,160 +1146,99 @@ async function runSettle(state) {
         id: histId,
         date: slip.date,
         lane,
+        is_bonus: Boolean(slip.is_bonus),
         match: slip.legs.map((l) => `${l.match} (${l.pick || l.market})`).join(' + '),
         league: slip.legs[0]?.league || 'Men’s Football',
         market: slip.legs[0]?.market || 'Combo',
-        odds: Number(slip.combined_odds),
+        market_category:
+          slip.legs[0]?.market_category || inferMarketCategory(slip.legs[0]?.market),
+        odds: oddsNum,
         score: scoreStr,
         result: finalStatus,
-        reason: slip.legs[0]?.reason || 'Live scan selection.',
-        notes: `Settled automatically (${scoreStr}).`,
+        profit_units: profitUnits,
+        reason: slip.legs[0]?.reason || 'Quantitative live scan selection.',
+        notes: `Settled automatically (${scoreStr}, ${profitUnits >= 0 ? '+' : ''}${profitUnits.toFixed(2)}u).`,
       });
       settledSet.add(histId);
 
       const emoji = finalStatus === 'Won' ? '✅' : finalStatus === 'Lost' ? '❌' : '⚪';
-      const label = lane === 'safe' ? 'Safe Anchor' : 'Daily 2.00';
+      const label = `${lane === 'safe' ? 'Safe Anchor' : 'Daily 2.00'}${slip.is_bonus ? ' [Carryover]' : ''}`;
       settledMessages.push(
-        `${emoji} PitchSlip Result · ${label} (${slip.date})\nStatus: ${finalStatus} @ ${Number(
-          slip.combined_odds
-        ).toFixed(2)}\nScores: ${scoreStr}`
+        `${emoji} PitchSlip Result · ${label} (${slip.date})\nStatus: ${finalStatus} @ ${oddsNum.toFixed(2)} (${profitUnits >= 0 ? '+' : ''}${profitUnits.toFixed(2)}u)\nScores: ${scoreStr}`
       );
     }
   }
 
+  const standbySafeCount = (meta.standby_dates?.safe || []).length;
+  const standbyDaily2Count = (meta.standby_dates?.daily2 || []).length;
+
   state.stats = {
-    safe: recalcLaneStats(state.history, 'safe'),
-    daily2: recalcLaneStats(state.history, 'daily2'),
+    safe: recalcLaneStats(state.history, 'safe', standbySafeCount),
+    daily2: recalcLaneStats(state.history, 'daily2', standbyDaily2Count),
   };
+  state.market_stats = recalcMarketStats(state.history);
   state.meta = {
     ...meta,
-    last_settled_ids: [...settledSet].slice(-60),
+    last_settled_ids: [...settledSet].slice(-120),
   };
 
   if (settledMessages.length > 0) {
-    await sendTelegram(settledMessages.join('\n\n'));
+    const safeRoi = state.stats.safe;
+    const d2Roi = state.stats.daily2;
+    const footer = `\n\nRunning ROI (1u flat):\n• Safe Anchor: ${safeRoi.profit_units >= 0 ? '+' : ''}${safeRoi.profit_units.toFixed(2)}u (${safeRoi.roi_pct}% ROI)\n• Daily 2.00: ${d2Roi.profit_units >= 0 ? '+' : ''}${d2Roi.profit_units.toFixed(2)}u (${d2Roi.roi_pct}% ROI)`;
+    await sendTelegram(settledMessages.join('\n\n') + footer);
   } else {
     console.log('[Settle] No newly completed slips to settle.');
   }
 }
 
-const MAX_FREE_ODDS_PAGE = 3;
-const LEAGUE_PRIORITY = new Map([
-  [2, 1], // UCL
-  [39, 2], // Premier League
-  [140, 3], // La Liga
-  [135, 4], // Serie A
-  [78, 5], // Bundesliga
-  [61, 6], // Ligue 1
-  [3, 7], // UEL
-  [848, 8], // UECL
-  [88, 9], // Eredivisie
-  [94, 10], // Primeira Liga
-  [40, 11], // Championship
-  [179, 12], // Scottish Premiership
-  [144, 13], // Jupiler Pro League
-  [203, 14], // Süper Lig
-  [45, 15], // FA Cup
-  [48, 16], // EFL Cup
-  [143, 17], // Copa del Rey
-  [137, 18], // Coppa Italia
-  [81, 19], // DFB-Pokal
-  [66, 20], // Coupe de France
-  [307, 21], // Saudi Pro League
-  [301, 22], // UAE Pro League
-  [141, 23], // La Liga 2
-  [136, 24], // Serie B
-  [79, 25], // 2. Bundesliga
-  [253, 26], // MLS
-  [71, 27], // Brazil Serie A
-  [128, 28], // Argentina Liga Profesional
-  [218, 29], // Austria Bundesliga
-  [207, 30], // Switzerland Super League
-  [119, 31], // Denmark Superliga
-  [103, 32], // Norway Eliteserien
-  [113, 33], // Sweden Allsvenskan
-  [12, 34], // CAF Champions League
-  [20, 35], // CAF Confederation Cup
-]);
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function fetchTargetOdds(dateStr, filteredFixtures) {
-  if (filteredFixtures.length === 0) return [];
-
-  const prioritized = [...filteredFixtures].sort((a, b) => {
-    const pa = LEAGUE_PRIORITY.get(Number(a.league?.id)) ?? 99;
-    const pb = LEAGUE_PRIORITY.get(Number(b.league?.id)) ?? 99;
-    return pa - pb;
+function formatSlipTelegram(dateStr, laneTitle, slip) {
+  if (!slip || !slip.legs || slip.legs.length === 0) {
+    return `⚽ PitchSlip · ${laneTitle} (${dateStr})\nStandby — no qualified picks met discipline criteria.`;
+  }
+  const lines = slip.legs.map((l, i) => {
+    const edgeStr = `${l.edge_pct >= 0 ? '+' : ''}${Number(l.edge_pct || 0).toFixed(1)}%`;
+    return `${i + 1}. [${l.league}] ${l.match}\n   ${l.market} @ ${Number(l.odds).toFixed(2)} (${l.bookmakers_count || 1} books)\n   Conf ${l.confidence_pct || '—'}% · Edge ${edgeStr}\n   Why: ${l.reason}`;
   });
-
-  const allOddsRows = [];
-  let calls = 0;
-
-  if (prioritized.length <= 6) {
-    for (const fx of prioritized) {
-      if (calls > 0) await sleep(700);
-      calls += 1;
-      try {
-        const rows = await apiGet(`/odds?fixture=${fx.fixture.id}`);
-        allOddsRows.push(...rows);
-      } catch (err) {
-        console.warn(`[Scan] Skipping fixture ${fx.fixture.id} odds: ${err.message}`);
-      }
-    }
-    console.log(
-      `[Scan] Checked odds for ${calls} fixture(s) directly → ${allOddsRows.length} odds entries.`
-    );
-    return allOddsRows;
-  }
-
-  // Larger slates: query by league + season to stay within free-plan page <= 3
-  const leagueGroups = new Map();
-  for (const fx of prioritized) {
-    const leagueId = fx.league?.id;
-    const season = fx.league?.season;
-    if (!leagueId || !season) continue;
-    const key = `${leagueId}:${season}`;
-    if (!leagueGroups.has(key)) {
-      leagueGroups.set(key, { leagueId, season });
-    }
-  }
-
-  for (const { leagueId, season } of [...leagueGroups.values()].slice(0, 10)) {
-    if (calls > 0) await sleep(700);
-    calls += 1;
-    try {
-      const first = await apiGetWithPaging(
-        `/odds?date=${dateStr}&league=${leagueId}&season=${season}&page=1`
-      );
-      allOddsRows.push(...first.response);
-      const maxPages = Math.min(first.total, MAX_FREE_ODDS_PAGE);
-      for (let p = 2; p <= maxPages; p++) {
-        await sleep(700);
-        calls += 1;
-        const nextPage = await apiGetWithPaging(
-          `/odds?date=${dateStr}&league=${leagueId}&season=${season}&page=${p}`
-        );
-        allOddsRows.push(...nextPage.response);
-      }
-    } catch (err) {
-      console.warn(
-        `[Scan] Skipping league ${leagueId} (season ${season}) odds: ${err.message}`
-      );
-    }
-  }
-
-  console.log(
-    `[Scan] Checked ${calls} league odds request(s) (max page ${MAX_FREE_ODDS_PAGE}) → ${allOddsRows.length} odds entries.`
-  );
-  return allOddsRows;
+  const aiLine = slip.ai_verdict
+    ? `\nAI Review: ${slip.ai_verdict}${slip.ai_note ? ` — ${slip.ai_note}` : ''}`
+    : '';
+  return [
+    `⚽ PitchSlip · ${laneTitle} (${dateStr})`,
+    '',
+    ...lines,
+    '',
+    `Combined Odds: ${Number(slip.combined_odds).toFixed(2)}${aiLine}`,
+  ].join('\n');
 }
 
+// ---------------------------------------------------------------------------
+// 7. MORNING SCAN PIPELINE
+// ---------------------------------------------------------------------------
 async function runMorningScan(state) {
   const dateStr = todayUtcIso();
-  const meta = state.meta || { last_morning_sent_date: '', last_settled_ids: [] };
+  const wk = isoWeekKey(dateStr);
+  const dayOfWeek = isoWeekdayMon1(dateStr);
+
+  const meta = state.meta || {
+    last_morning_sent_date: '',
+    last_settled_ids: [],
+    standby_dates: { safe: [], daily2: [] },
+  };
+  if (!meta.standby_dates) meta.standby_dates = { safe: [], daily2: [] };
+
+  // Count how many slips were already logged this ISO week (history excluding today)
+  const weekPlacedBeforeToday = { safe: 0, daily2: 0 };
+  for (const h of state.history) {
+    if (h.date && isoWeekKey(h.date) === wk && h.date !== dateStr) {
+      if (h.lane === 'daily2') weekPlacedBeforeToday.daily2 += 1;
+      else weekPlacedBeforeToday.safe += 1;
+    }
+  }
+
+  const expectedBeforeToday = Math.max(0, dayOfWeek - 1);
+  const safeDeficit = Math.max(0, expectedBeforeToday - weekPlacedBeforeToday.safe);
+  const daily2Deficit = Math.max(0, expectedBeforeToday - weekPlacedBeforeToday.daily2);
 
   const fixtures = await apiGet(`/fixtures?date=${dateStr}&status=NS`);
   const filteredFixtures = fixtures.filter(
@@ -634,63 +1250,168 @@ async function runMorningScan(state) {
         fx.teams?.away?.name || ''
       )
   );
-
   const fixtureMap = new Map(filteredFixtures.map((fx) => [fx.fixture?.id, fx]));
   console.log(`[Scan] Found ${filteredFixtures.length} target Men's fixtures for ${dateStr}.`);
 
   const allOddsRows = await fetchTargetOdds(dateStr, filteredFixtures);
-  const candidates = extractCandidates(allOddsRows, fixtureMap);
-  console.log(`[Scan] Qualified market options: ${candidates.length}.`);
+  const rawCandidates = extractCandidates(allOddsRows, fixtureMap);
+  console.log(`[Scan] Extracted ${rawCandidates.length} multi-bookmaker market option(s).`);
 
-  const safeLegs = pickCombo(candidates, 1.3, 1.4);
-  const usedFixtures = new Set((safeLegs || []).map((l) => l.fixtureId));
-  const daily2Legs = pickCombo(candidates, 1.9, 2.15, usedFixtures);
+  const candidates = await enrichWithPredictions(rawCandidates);
 
-  const cleanLeg = ({ fixtureId: _unused, ...rest }) => rest;
+  // Separate lane rules (balanced-strict)
+  const safeRule = {
+    minOdds: 1.3,
+    maxOdds: 1.4,
+    allowedPicks: new Set(['1X', 'O1.5', 'Home']),
+    maxSingleHomeOdd: 1.42,
+    minLegConfidence: 68,
+    minAvgEdge: -2.5,
+  };
+  const daily2Rule = {
+    minOdds: 1.9,
+    maxOdds: 2.15,
+    allowedPicks: new Set(['1X', 'O1.5', 'BTTS', 'Home']),
+    minLegConfidence: 58,
+    minAvgEdge: -1.0,
+  };
 
-  const safeSlip = safeLegs
-    ? {
-        date: dateStr,
-        status: 'Pending',
-        combined_odds: Number(
-          safeLegs.reduce((acc, l) => acc * l.odds, 1).toFixed(2)
-        ),
-        legs: safeLegs.map(cleanLeg),
-      }
-    : null;
+  const usedFixtures = new Set();
 
-  const daily2Slip = daily2Legs
-    ? {
-        date: dateStr,
-        status: 'Pending',
-        combined_odds: Number(
-          daily2Legs.reduce((acc, l) => acc * l.odds, 1).toFixed(2)
-        ),
-        legs: daily2Legs.map(cleanLeg),
-      }
-    : null;
+  let safeSlip = buildSlipObject(
+    dateStr,
+    'safe',
+    pickBestCombo(candidates, { ...safeRule, excludeFixtures: usedFixtures }),
+    false
+  );
+  if (safeSlip) {
+    rawToFixtureIds(candidates, safeSlip).forEach((id) => usedFixtures.add(id));
+  }
+
+  let daily2Slip = buildSlipObject(
+    dateStr,
+    'daily2',
+    pickBestCombo(candidates, { ...daily2Rule, excludeFixtures: usedFixtures }),
+    false
+  );
+  if (daily2Slip) {
+    rawToFixtureIds(candidates, daily2Slip).forEach((id) => usedFixtures.add(id));
+  }
+
+  // Weekly rollout carryover bonus slips on rich qualifying days
+  const extraSlips = [];
+  if (safeDeficit >= 1 && weekPlacedBeforeToday.safe + (safeSlip ? 1 : 0) < WEEKLY_TARGETS.safe) {
+    for (let i = 0; i < MAX_BONUS_SLIPS_PER_LANE_PER_DAY; i++) {
+      const bonusSafe = buildSlipObject(
+        dateStr,
+        'safe',
+        pickBestCombo(candidates, { ...safeRule, excludeFixtures: usedFixtures }),
+        true
+      );
+      if (!bonusSafe) break;
+      rawToFixtureIds(candidates, bonusSafe).forEach((id) => usedFixtures.add(id));
+      extraSlips.push(bonusSafe);
+    }
+  }
+
+  if (daily2Deficit >= 1 && weekPlacedBeforeToday.daily2 + (daily2Slip ? 1 : 0) < WEEKLY_TARGETS.daily2) {
+    for (let i = 0; i < MAX_BONUS_SLIPS_PER_LANE_PER_DAY; i++) {
+      const bonusDaily2 = buildSlipObject(
+        dateStr,
+        'daily2',
+        pickBestCombo(candidates, { ...daily2Rule, excludeFixtures: usedFixtures }),
+        true
+      );
+      if (!bonusDaily2) break;
+      rawToFixtureIds(candidates, bonusDaily2).forEach((id) => usedFixtures.add(id));
+      extraSlips.push(bonusDaily2);
+    }
+  }
+
+  // Optional Gemini second-opinion review on final shortlisted slips
+  const allTodaySlips = [safeSlip, daily2Slip, ...extraSlips].filter(Boolean);
+  const aiReviews = await runGeminiReview(allTodaySlips);
+
+  const applyReview = (slip) => {
+    if (!slip) return null;
+    const rev = aiReviews.get(slip.id);
+    if (!rev) return slip;
+    if (rev.verdict === 'REJECT') {
+      console.log(`[Gemini] Rejected ${slip.id}: ${rev.summary}`);
+      return null;
+    }
+    return {
+      ...slip,
+      ai_verdict: rev.verdict,
+      ai_note: rev.summary,
+    };
+  };
+
+  safeSlip = applyReview(safeSlip);
+  daily2Slip = applyReview(daily2Slip);
+  const approvedExtras = extraSlips.map(applyReview).filter(Boolean);
+
+  // Track standby days for discipline reporting
+  if (!safeSlip && !meta.standby_dates.safe.includes(dateStr)) {
+    meta.standby_dates.safe = [...meta.standby_dates.safe, dateStr].slice(-90);
+  }
+  if (!daily2Slip && !meta.standby_dates.daily2.includes(dateStr)) {
+    meta.standby_dates.daily2 = [...meta.standby_dates.daily2, dateStr].slice(-90);
+  }
 
   state.active_slips = {
     safe: safeSlip,
     daily2: daily2Slip,
   };
+  state.extra_slips = approvedExtras;
+
+  const safeTodayCount = (safeSlip ? 1 : 0) + approvedExtras.filter((s) => s.lane === 'safe').length;
+  const daily2TodayCount = (daily2Slip ? 1 : 0) + approvedExtras.filter((s) => s.lane === 'daily2').length;
+
+  state.weekly_rollout = {
+    week_key: wk,
+    safe_placed: weekPlacedBeforeToday.safe + safeTodayCount,
+    safe_target: WEEKLY_TARGETS.safe,
+    safe_carryover_open: Math.max(0, dayOfWeek - (weekPlacedBeforeToday.safe + safeTodayCount)),
+    daily2_placed: weekPlacedBeforeToday.daily2 + daily2TodayCount,
+    daily2_target: WEEKLY_TARGETS.daily2,
+    daily2_carryover_open: Math.max(0, dayOfWeek - (weekPlacedBeforeToday.daily2 + daily2TodayCount)),
+    bonus_slips_today: approvedExtras.length,
+  };
+
+  // Update standby counts in stats immediately
+  state.stats = {
+    safe: recalcLaneStats(state.history, 'safe', meta.standby_dates.safe.length),
+    daily2: recalcLaneStats(state.history, 'daily2', meta.standby_dates.daily2.length),
+  };
+  state.market_stats = recalcMarketStats(state.history);
 
   if (meta.last_morning_sent_date !== dateStr) {
+    const rolloutLine = `Weekly Rollout (${wk}): Safe ${state.weekly_rollout.safe_placed}/${WEEKLY_TARGETS.safe} · Daily 2.00 ${state.weekly_rollout.daily2_placed}/${WEEKLY_TARGETS.daily2}${approvedExtras.length > 0 ? ` (+${approvedExtras.length} carryover)` : ''}`;
     let msg;
-    if (safeSlip || daily2Slip) {
-      msg = [
+    if (safeSlip || daily2Slip || approvedExtras.length > 0) {
+      const blocks = [
         formatSlipTelegram(dateStr, 'Safe Anchor (1.30–1.40)', safeSlip),
-        '————————————',
         formatSlipTelegram(dateStr, 'Daily 2.00 (1.90–2.15)', daily2Slip),
-      ].join('\n\n');
+        ...approvedExtras.map((es) =>
+          formatSlipTelegram(
+            dateStr,
+            `${es.lane === 'safe' ? 'Safe Anchor' : 'Daily 2.00'} [Carryover Bonus]`,
+            es
+          )
+        ),
+        rolloutLine,
+      ];
+      msg = blocks.join('\n\n————————————\n\n');
     } else {
-      console.log('[Scan] Standby — no qualified slips found for today.');
+      console.log('[Scan] Standby — no qualified slips cleared the quality threshold.');
       msg = [
         `⚽ PitchSlip · Daily Update (${dateStr})`,
         '',
-        'Standby — no qualified Men’s picks met the odds criteria today.',
+        'Standby — no Men’s picks met the confidence & edge rules today.',
         `Scanned ${filteredFixtures.length} target fixture(s) (${candidates.length} market option(s)).`,
-        'Next scan runs tomorrow at 07:00 UTC.',
+        'Missed slot(s) added to this week’s carryover pool for stronger days.',
+        rolloutLine,
       ].join('\n');
     }
     const sent = await sendTelegram(msg);
@@ -704,6 +1425,14 @@ async function runMorningScan(state) {
   state.meta = meta;
 }
 
+function rawToFixtureIds(candidates, slip) {
+  const map = new Map(candidates.map((c) => [c.id, c.fixtureId]));
+  return slip.legs.map((l) => map.get(l.id)).filter(Boolean);
+}
+
+// ---------------------------------------------------------------------------
+// 8. ENTRY POINT
+// ---------------------------------------------------------------------------
 async function main() {
   if (!FOOTBALL_API_KEY) {
     console.error('Missing FOOTBALL_API_KEY environment variable.');
@@ -715,7 +1444,9 @@ async function main() {
   const mode =
     SCAN_MODE === 'auto' ? (utcHour >= 19 || utcHour < 5 ? 'settle' : 'morning') : SCAN_MODE;
 
-  console.log(`[PitchSlip] Running mode="${mode}" (dryRun=${DRY_RUN})...`);
+  console.log(
+    `[PitchSlip] Running mode="${mode}" (dryRun=${DRY_RUN}, gemini=${Boolean(GEMINI_API_KEY)})...`
+  );
 
   if (mode === 'settle') {
     await runSettle(state);
