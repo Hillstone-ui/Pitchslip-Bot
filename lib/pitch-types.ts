@@ -133,6 +133,8 @@ export interface ScannedMatchItem {
   kickoff_utc: string;
   kickoff_eat: string;
   status: ScannedMatchStatus;
+  choice?: string;
+  odds?: number;
   note: string;
 }
 

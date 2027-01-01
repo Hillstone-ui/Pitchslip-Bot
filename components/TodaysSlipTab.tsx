@@ -28,6 +28,7 @@ import {
   formatLongDate,
   formatMonthYear,
   formatOddsBadge,
+  formatReadableChoice,
   formToString,
   getDualDotColorClass,
   getStatusPillClass,
@@ -305,7 +306,7 @@ function CompactLaneCard({
                 <span
                   className={`shrink-0 rounded-md px-2 py-0.5 font-mono text-[11.5px] font-bold tabular-nums whitespace-nowrap ${oddsChipClass}`}
                 >
-                  {leg.pick} · {formatOddsBadge(leg.odds)}
+                  {formatReadableChoice(leg)} @ {formatOddsBadge(leg.odds)}
                 </span>
               </div>
 
@@ -947,8 +948,8 @@ export function TodaysSlipTab({
                             </button>
                             <div className="flex items-center gap-1.5">
                               <LiveStatusBadge leg={leg} />
-                              <span className="rounded bg-[#FEE2E2] px-1.5 py-0.5 font-mono text-[11px] font-bold text-[#991B1B] tabular-nums">
-                                {leg.pick} · {formatOddsBadge(leg.odds)}
+                              <span className="rounded bg-[#FEE2E2] px-2 py-0.5 font-mono text-[11px] font-bold text-[#991B1B] tabular-nums">
+                                {formatReadableChoice(leg)} @ {formatOddsBadge(leg.odds)}
                               </span>
                             </div>
                           </div>
@@ -1031,8 +1032,8 @@ export function TodaysSlipTab({
                       >
                         {l.homeTeam} vs {l.awayTeam}
                       </button>
-                      <span className="font-mono text-[11px] text-[#475569] shrink-0">
-                        {l.pick} · {formatOddsBadge(l.odds)}
+                      <span className="font-mono text-[11px] font-semibold text-[#475569] shrink-0">
+                        {formatReadableChoice(l)} @ {formatOddsBadge(l.odds)}
                       </span>
                     </div>
                   ))}
@@ -1261,6 +1262,21 @@ export function TodaysSlipTab({
                                 : sm.status === 'filtered_out'
                                   ? 'Filtered'
                                   : 'No Odds';
+                    const matchedLeg = [
+                      ...safeLegs,
+                      ...daily2Legs,
+                      ...(extraSlips?.flatMap((e) => e.legs) ?? []),
+                      ...(unqualifiedSlips?.safe?.legs ?? []),
+                      ...(unqualifiedSlips?.daily2?.legs ?? []),
+                    ].find(
+                      (l) =>
+                        `${l.homeTeam} vs ${l.awayTeam}`.toLowerCase() ===
+                        sm.match.toLowerCase()
+                    );
+                    const choiceText =
+                      sm.choice || (matchedLeg ? formatReadableChoice(matchedLeg) : '');
+                    const oddsNum =
+                      typeof sm.odds === 'number' ? sm.odds : matchedLeg?.odds;
                     return (
                       <tr key={`${sm.fixture_id}-${sm.match}`} className="hover:bg-[#F8FAF9]">
                         <td className="py-2 px-4 font-mono text-[11.5px] text-[#475569] tabular-nums whitespace-nowrap">
@@ -1279,6 +1295,12 @@ export function TodaysSlipTab({
                             >
                               {statusLabel}
                             </span>
+                            {choiceText && (
+                              <span className="rounded bg-[#F8FAF9] border border-[#E5E9E7] px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-[#111827] tabular-nums whitespace-nowrap">
+                                {choiceText}
+                                {typeof oddsNum === 'number' ? ` @ ${formatOddsBadge(oddsNum)}` : ''}
+                              </span>
+                            )}
                             <span className="text-[11.5px] text-[#64748B]">{sm.note}</span>
                           </div>
                         </td>

@@ -1337,7 +1337,7 @@ async function runLiveAndSettle(state, options = { sendLiveAlerts: true }) {
           const laneTag = isQualifiedGroup
             ? lane === 'safe' ? 'Safe Anchor' : 'Daily 2.00'
             : `NOT QUALIFIED (${lane === 'safe' ? 'Safe' : 'Daily 2.00'})`;
-          const pickTag = escapeHtml(leg.pick || leg.market);
+          const pickTag = escapeHtml(sportsbookMarketLabel(leg));
           const matchHtml = escapeHtml(leg.match);
           const scoreHtml = escapeHtml(ev.score || '0-0');
 
@@ -1485,12 +1485,24 @@ async function runLiveAndSettle(state, options = { sendLiveAlerts: true }) {
 }
 
 function sportsbookMarketLabel(leg) {
-  const pick = String(leg.pick || '');
-  if (pick === '1X') return 'Double Chance 1X';
-  if (pick === 'O1.5') return 'Over 1.5 Goals';
-  if (pick === 'BTTS') return 'GG/BTTS Yes';
-  if (pick === 'Home') return '1X2 Home Win';
-  return String(leg.market || pick);
+  const rawPick = String(leg?.pick || '').trim();
+  const rawMarket = String(leg?.market || '').trim();
+  const p = rawPick.toUpperCase();
+  const m = rawMarket.toLowerCase();
+
+  if (p === 'O1.5' || m.includes('over 1.5')) return 'Over 1.5 Goals';
+  if (p === 'U1.5' || m.includes('under 1.5')) return 'Under 1.5 Goals';
+  if (p === 'O2.5' || m.includes('over 2.5')) return 'Over 2.5 Goals';
+  if (p === 'U2.5' || m.includes('under 2.5')) return 'Under 2.5 Goals';
+  if (p === '1X' || m.includes('1x') || m.includes('home/draw')) return 'Double Chance 1X';
+  if (p === 'X2' || m.includes('x2') || m.includes('draw/away')) return 'Double Chance X2';
+  if (p === '12' || m.includes('home/away')) return 'Double Chance 12';
+  if (p === 'BTTS' || p === 'BTTS YES' || (m.includes('btts') && m.includes('yes'))) return 'BTTS Yes';
+  if (p === 'BTTS NO' || (m.includes('btts') && m.includes('no'))) return 'BTTS No';
+  if (p === 'HOME' || p === '1' || m.includes('home win')) return 'Home Win (1X2)';
+  if (p === 'AWAY' || p === '2' || m.includes('away win')) return 'Away Win (1X2)';
+  if (p === 'DRAW' || p === 'X' || m === 'draw') return 'Draw (1X2)';
+  return rawMarket || rawPick;
 }
 
 function formatQuickEntryTelegram(entries) {
@@ -1526,14 +1538,11 @@ function formatSlipTelegram(dateStr, laneTitle, slip, isUnqualified = false) {
     const edgeEmoji = edgeVal >= 0 ? '📈' : '📉';
     const edgeStr = `${edgeVal >= 0 ? '+' : ''}${edgeVal.toFixed(1)}%`;
     const confStr = l.confidence_pct ? `${l.confidence_pct}%` : '—';
-    const marketText = escapeHtml(l.market);
-    const pickLine = l.pick && l.pick !== l.market
-      ? `<code>${marketText} · ${escapeHtml(l.pick)}</code>`
-      : `<code>${marketText}</code>`;
+    const choiceLabel = escapeHtml(sportsbookMarketLabel(l));
     return [
       `<blockquote><b>${i + 1}. ${escapeHtml(l.match)}</b>`,
       `🏆 <i>${escapeHtml(l.league)}</i>  ·  🕒 <code>${escapeHtml(formatEatTime(l.kickoff_utc))}</code>`,
-      `🎯 <b>Pick:</b> ${pickLine}   💰 <b><code>@${Number(l.odds).toFixed(2)}</code></b>`,
+      `🎯 <b>Choice:</b> <code>${choiceLabel}</code>   💰 <b><code>@${Number(l.odds).toFixed(2)}</code></b>`,
       `📊 Conf <code>${confStr}</code> · ${edgeEmoji} Edge <code>${edgeStr}</code> · <i>${l.bookmakers_count || 1} books</i>`,
       `💡 <i>${escapeHtml(l.reason)}</i></blockquote>`,
     ].join('\n');
@@ -1732,6 +1741,25 @@ async function runMorningScan(state) {
   const nowCheckMs = Date.now();
   const minKoMs = nowCheckMs + KICKOFF_BUFFER_MIN * 60 * 1000;
 
+  const selectedByFixtureId = new Map();
+  const registerSlipChoices = (slip) => {
+    if (!slip?.legs) return;
+    const idMap = new Map(candidates.map((c) => [c.id, c.fixtureId]));
+    for (const l of slip.legs) {
+      const fxId = idMap.get(l.id);
+      if (fxId && !selectedByFixtureId.has(fxId)) {
+        selectedByFixtureId.set(fxId, {
+          choice: sportsbookMarketLabel(l),
+          odds: Number(l.odds),
+        });
+      }
+    }
+  };
+  registerSlipChoices(safeSlip);
+  registerSlipChoices(daily2Slip);
+  registerSlipChoices(unqSafe);
+  registerSlipChoices(unqDaily2);
+
   const scannedMatches = filteredFixtures
     .sort((a, b) => new Date(a.fixture?.date || 0) - new Date(b.fixture?.date || 0))
     .slice(0, 30)
@@ -1743,21 +1771,22 @@ async function runMorningScan(state) {
       const kickoffEat = formatEatTime(kickoffUtc);
       const koMs = new Date(kickoffUtc).getTime();
       const optionCount = candCountByFixture.get(fid) || 0;
+      const picked = selectedByFixtureId.get(fid) || null;
 
       let status = 'no_odds';
       let note = 'No bookmaker odds returned';
       if (qualSafeIds.has(fid)) {
         status = 'qualified_safe';
-        note = 'Selected for Safe Anchor';
+        note = picked ? `Safe Anchor: ${picked.choice} @ ${picked.odds.toFixed(2)}` : 'Selected for Safe Anchor';
       } else if (qualDaily2Ids.has(fid)) {
         status = 'qualified_daily2';
-        note = 'Selected for Daily 2.00';
+        note = picked ? `Daily 2.00: ${picked.choice} @ ${picked.odds.toFixed(2)}` : 'Selected for Daily 2.00';
       } else if (unqSafeIds.has(fid)) {
         status = 'fallback_safe';
-        note = 'Used in NOT QUALIFIED Safe fallback';
+        note = picked ? `NOT QUALIFIED Safe: ${picked.choice} @ ${picked.odds.toFixed(2)}` : 'Used in NOT QUALIFIED Safe fallback';
       } else if (unqDaily2Ids.has(fid)) {
         status = 'fallback_daily2';
-        note = 'Used in NOT QUALIFIED Daily 2.00 fallback';
+        note = picked ? `NOT QUALIFIED Daily 2.00: ${picked.choice} @ ${picked.odds.toFixed(2)}` : 'Used in NOT QUALIFIED Daily 2.00 fallback';
       } else if (Number.isFinite(koMs) && koMs < minKoMs) {
         status = 'too_close';
         note = `Skipped (kickoff < ${KICKOFF_BUFFER_MIN}m or started)`;
@@ -1765,7 +1794,16 @@ async function runMorningScan(state) {
         status = 'filtered_out';
         note = `${optionCount} option(s) missed strict rules`;
       }
-      return { fixture_id: fid, league, match, kickoff_utc: kickoffUtc, kickoff_eat: kickoffEat, status, note };
+      return {
+        fixture_id: fid,
+        league,
+        match,
+        kickoff_utc: kickoffUtc,
+        kickoff_eat: kickoffEat,
+        status,
+        ...(picked ? { choice: picked.choice, odds: picked.odds } : {}),
+        note,
+      };
     });
 
   console.log(`[Scanned Matches] ${scannedMatches.length} Men's fixture(s) for ${dateStr}:`);

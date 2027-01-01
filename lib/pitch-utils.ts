@@ -150,6 +150,29 @@ export function formatOddsBadge(odds: number): string {
   return odds.toFixed(2);
 }
 
+export function formatReadableChoice(leg: { pick?: string; market?: string }): string {
+  const rawPick = String(leg.pick || '').trim();
+  const rawMarket = String(leg.market || '').trim();
+  const p = rawPick.toUpperCase();
+  const m = rawMarket.toLowerCase();
+
+  if (p === 'O1.5' || m.includes('over 1.5')) return 'Over 1.5 Goals';
+  if (p === 'U1.5' || m.includes('under 1.5')) return 'Under 1.5 Goals';
+  if (p === 'O2.5' || m.includes('over 2.5')) return 'Over 2.5 Goals';
+  if (p === 'U2.5' || m.includes('under 2.5')) return 'Under 2.5 Goals';
+  if (p === '1X' || m.includes('1x') || m.includes('home/draw')) return 'Double Chance 1X';
+  if (p === 'X2' || m.includes('x2') || m.includes('draw/away')) return 'Double Chance X2';
+  if (p === '12' || m.includes('home/away')) return 'Double Chance 12';
+  if (p === 'BTTS' || p === 'BTTS YES' || (m.includes('btts') && m.includes('yes'))) {
+    return 'BTTS Yes';
+  }
+  if (p === 'BTTS NO' || (m.includes('btts') && m.includes('no'))) return 'BTTS No';
+  if (p === 'HOME' || p === '1' || m.includes('home win')) return 'Home Win';
+  if (p === 'AWAY' || p === '2' || m.includes('away win')) return 'Away Win';
+  if (p === 'DRAW' || p === 'X' || m === 'draw') return 'Draw';
+  return rawMarket || rawPick || '—';
+}
+
 export function computeCombinedOdds(legs: SlipLeg[]): number {
   if (legs.length === 0) return 1;
   return legs.reduce((acc, leg) => acc * (leg.odds || 1), 1);
