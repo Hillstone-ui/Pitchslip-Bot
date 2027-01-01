@@ -390,7 +390,37 @@ export function mergeRemoteStateJson(
       }))
     : prev.history;
 
-  const calendarDays: Record<string, CalendarSummary> = { ...prev.calendarDays };
+  const today = todayIsoDate();
+  const calendarDays: Record<string, CalendarSummary> = {};
+
+  if (remote.active_slips?.safe?.legs?.length || remote.active_slips?.daily2?.legs?.length) {
+    const safeRemote = remote.active_slips.safe;
+    const daily2Remote = remote.active_slips.daily2;
+    calendarDays[today] = {
+      dateIso: today,
+      safe: safeRemote?.legs?.length
+        ? {
+            status: safeRemote.status === 'Standby' ? 'Pending' : safeRemote.status,
+            matchOrSlip: safeRemote.legs.map((l) => l.match).join(' + '),
+            league: safeRemote.legs[0]?.league || 'Multi-League',
+            market: safeRemote.legs[0]?.market || 'Safe Anchor',
+            odds: Number(safeRemote.combined_odds) || 1.35,
+            reason: safeRemote.legs[0]?.reason || 'Live scan selection.',
+          }
+        : null,
+      daily2: daily2Remote?.legs?.length
+        ? {
+            status: daily2Remote.status === 'Standby' ? 'Pending' : daily2Remote.status,
+            matchOrSlip: daily2Remote.legs.map((l) => l.match).join(' + '),
+            league: daily2Remote.legs[0]?.league || 'Multi-League',
+            market: daily2Remote.legs[0]?.market || 'Daily 2.00',
+            odds: Number(daily2Remote.combined_odds) || 2.0,
+            reason: daily2Remote.legs[0]?.reason || 'Live scan selection.',
+          }
+        : null,
+    };
+  }
+
   for (const item of mappedHistory) {
     const existing = calendarDays[item.dateIso] ?? {
       dateIso: item.dateIso,
@@ -452,7 +482,7 @@ export function mergeRemoteStateJson(
         }
       : null;
 
-  const nonTodayBackups = prev.fixtures.filter((f) => f.dateBucket !== 'Today');
+  const customFixtures = prev.fixtures.filter((f) => f.isCustom);
 
   return {
     ...prev,
@@ -463,16 +493,26 @@ export function mergeRemoteStateJson(
       typeof remote.api_calls_today === 'number'
         ? remote.api_calls_today
         : prev.apiCallsToday,
-    fixtures:
-      newFixtures.length > 0 ? [...newFixtures, ...nonTodayBackups] : prev.fixtures,
+    fixtures: [...newFixtures, ...customFixtures],
     slipsByBucket: {
-      ...prev.slipsByBucket,
       Today: {
-        safeIds: safeIds.length > 0 ? safeIds : prev.slipsByBucket.Today.safeIds,
-        safeStatus: remote.active_slips?.safe?.status || 'Standby',
-        daily2Ids:
-          daily2Ids.length > 0 ? daily2Ids : prev.slipsByBucket.Today.daily2Ids,
-        daily2Status: remote.active_slips?.daily2?.status || 'Standby',
+        safeIds,
+        safeStatus: safeIds.length > 0 ? remote.active_slips?.safe?.status || 'Pending' : 'Standby',
+        daily2Ids,
+        daily2Status:
+          daily2Ids.length > 0 ? remote.active_slips?.daily2?.status || 'Pending' : 'Standby',
+      },
+      Tomorrow: {
+        safeIds: [],
+        safeStatus: 'Standby',
+        daily2Ids: [],
+        daily2Status: 'Standby',
+      },
+      Upcoming: {
+        safeIds: [],
+        safeStatus: 'Standby',
+        daily2Ids: [],
+        daily2Status: 'Standby',
       },
     },
     remoteStatsOverride,
