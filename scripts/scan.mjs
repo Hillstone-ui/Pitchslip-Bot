@@ -1268,36 +1268,38 @@ async function runLiveAndSettle(state, options = { sendLiveAlerts: true }) {
     return;
   }
 
-  // In live mode, skip API call if no leg has reached kickoff yet
-  if (options.sendLiveAlerts) {
-    const nowMs = Date.now();
-    const anyStartedOrClose = allTargets.some((t) =>
-      t.slip.legs.some((l) => {
-        const ko = new Date(l.kickoff_utc).getTime();
-        return Number.isFinite(ko) && nowMs >= ko - 5 * 60 * 1000;
-      })
-    );
-    if (!anyStartedOrClose) {
-      console.log('[Live] No active matches have kicked off yet (0 API calls).');
-      return;
-    }
-  }
-
-  const allFixtureIds = [
-    ...new Set(
-      allTargets.flatMap((t) =>
-        t.slip.legs.map((l) => String(l.id || '').match(/^api-(\d+)-/)?.[1]).filter(Boolean)
+  // Collect only unique dates for pending fixtures that have kicked off (or are within 5m of KO)
+  const nowMs = Date.now();
+  const startedLegs = allTargets.flatMap((t) =>
+    t.slip.legs
+      .map((l) => ({
+        fxId: String(l.id || '').match(/^api-(\d+)-/)?.[1] || '',
+        dateStr: String(l.kickoff_utc || t.slip.date || '').slice(0, 10),
+        koMs: new Date(l.kickoff_utc).getTime(),
+      }))
+      .filter(
+        (item) =>
+          item.fxId &&
+          /^\d{4}-\d{2}-\d{2}$/.test(item.dateStr) &&
+          (!Number.isFinite(item.koMs) || nowMs >= item.koMs - 5 * 60 * 1000)
       )
-    ),
-  ];
+  );
 
-  if (allFixtureIds.length === 0) {
-    console.log('[Live/Settle] No API fixture IDs found on pending legs.');
+  if (startedLegs.length === 0) {
+    console.log('[Live/Settle] No active or finished matches to check yet (0 API calls).');
     return;
   }
 
-  const fixtures = await apiGet(`/fixtures?ids=${allFixtureIds.slice(0, 20).join('-')}`);
-  const byId = new Map(fixtures.map((f) => [String(f.fixture?.id), f]));
+  const wantedIds = new Set(startedLegs.map((x) => x.fxId));
+  const datesToCheck = [...new Set(startedLegs.map((x) => x.dateStr))].slice(0, 3);
+  const byId = new Map();
+  for (const d of datesToCheck) {
+    const dayFixtures = await apiGet(`/fixtures?date=${d}`);
+    for (const f of dayFixtures) {
+      const id = String(f.fixture?.id || '');
+      if (wantedIds.has(id)) byId.set(id, f);
+    }
+  }
 
   const liveNotifications = [];
   const seenFixturesForAlerts = new Set();
