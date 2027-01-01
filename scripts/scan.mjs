@@ -24,20 +24,49 @@ const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID || '';
 const SCAN_MODE = (process.env.SCAN_MODE || 'auto').toLowerCase();
 const DRY_RUN = process.env.DRY_RUN === 'true';
 
-// Major Men's leagues (API-Football league IDs)
+// Major Men's leagues & cups (API-Football league IDs)
 const MENS_LEAGUE_IDS = new Set([
+  // UEFA club competitions
+  2, // UEFA Champions League
+  3, // UEFA Europa League
+  848, // UEFA Conference League
+  // Top 5 European leagues
   39, // Premier League (England)
   140, // La Liga (Spain)
   135, // Serie A (Italy)
   78, // Bundesliga (Germany)
   61, // Ligue 1 (France)
-  179, // Scottish Premiership
-  301, // UAE Pro League
-  88, // Eredivisie
-  94, // Primeira Liga
-  2, // UEFA Champions League
-  3, // UEFA Europa League
-  848, // UEFA Conference League
+  // Major European domestic leagues
+  88, // Eredivisie (Netherlands)
+  94, // Primeira Liga (Portugal)
+  179, // Scottish Premiership (Scotland)
+  144, // Jupiler Pro League (Belgium)
+  203, // Süper Lig (Turkey)
+  218, // Bundesliga (Austria)
+  207, // Super League (Switzerland)
+  119, // Superliga (Denmark)
+  103, // Eliteserien (Norway)
+  113, // Allsvenskan (Sweden)
+  // Strong second-tier leagues
+  40, // Championship (England)
+  141, // La Liga 2 (Spain)
+  136, // Serie B (Italy)
+  79, // 2. Bundesliga (Germany)
+  // Major domestic cups
+  45, // FA Cup (England)
+  48, // EFL Cup (England)
+  143, // Copa del Rey (Spain)
+  137, // Coppa Italia (Italy)
+  81, // DFB-Pokal (Germany)
+  66, // Coupe de France (France)
+  // Global & regional Men's leagues/cups
+  301, // UAE Pro League (UAE)
+  307, // Saudi Pro League (Saudi Arabia)
+  253, // Major League Soccer (USA)
+  71, // Serie A (Brazil)
+  128, // Liga Profesional (Argentina)
+  12, // CAF Champions League
+  20, // CAF Confederation Cup
 ]);
 
 const EXCLUDED_KEYWORDS = [
@@ -489,8 +518,31 @@ const LEAGUE_PRIORITY = new Map([
   [848, 8], // UECL
   [88, 9], // Eredivisie
   [94, 10], // Primeira Liga
-  [179, 11], // Scottish Premiership
-  [301, 12], // UAE Pro League
+  [40, 11], // Championship
+  [179, 12], // Scottish Premiership
+  [144, 13], // Jupiler Pro League
+  [203, 14], // Süper Lig
+  [45, 15], // FA Cup
+  [48, 16], // EFL Cup
+  [143, 17], // Copa del Rey
+  [137, 18], // Coppa Italia
+  [81, 19], // DFB-Pokal
+  [66, 20], // Coupe de France
+  [307, 21], // Saudi Pro League
+  [301, 22], // UAE Pro League
+  [141, 23], // La Liga 2
+  [136, 24], // Serie B
+  [79, 25], // 2. Bundesliga
+  [253, 26], // MLS
+  [71, 27], // Brazil Serie A
+  [128, 28], // Argentina Liga Profesional
+  [218, 29], // Austria Bundesliga
+  [207, 30], // Switzerland Super League
+  [119, 31], // Denmark Superliga
+  [103, 32], // Norway Eliteserien
+  [113, 33], // Sweden Allsvenskan
+  [12, 34], // CAF Champions League
+  [20, 35], // CAF Confederation Cup
 ]);
 
 function sleep(ms) {
@@ -623,20 +675,30 @@ async function runMorningScan(state) {
     daily2: daily2Slip,
   };
 
-  if (meta.last_morning_sent_date !== dateStr && (safeSlip || daily2Slip)) {
-    const msg = [
-      formatSlipTelegram(dateStr, 'Safe Anchor (1.30–1.40)', safeSlip),
-      '————————————',
-      formatSlipTelegram(dateStr, 'Daily 2.00 (1.90–2.15)', daily2Slip),
-    ].join('\n\n');
+  if (meta.last_morning_sent_date !== dateStr) {
+    let msg;
+    if (safeSlip || daily2Slip) {
+      msg = [
+        formatSlipTelegram(dateStr, 'Safe Anchor (1.30–1.40)', safeSlip),
+        '————————————',
+        formatSlipTelegram(dateStr, 'Daily 2.00 (1.90–2.15)', daily2Slip),
+      ].join('\n\n');
+    } else {
+      console.log('[Scan] Standby — no qualified slips found for today.');
+      msg = [
+        `⚽ PitchSlip · Daily Update (${dateStr})`,
+        '',
+        'Standby — no qualified Men’s picks met the odds criteria today.',
+        `Scanned ${filteredFixtures.length} target fixture(s) (${candidates.length} market option(s)).`,
+        'Next scan runs tomorrow at 07:00 UTC.',
+      ].join('\n');
+    }
     const sent = await sendTelegram(msg);
     if (sent) {
       meta.last_morning_sent_date = dateStr;
     }
-  } else if (!safeSlip && !daily2Slip) {
-    console.log('[Scan] Standby — no qualified slips found for today.');
   } else {
-    console.log('[Scan] Morning slip already sent to Telegram today.');
+    console.log('[Scan] Morning update already sent to Telegram today.');
   }
 
   state.meta = meta;
