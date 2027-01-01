@@ -1,0 +1,31 @@
+{
+  "active_slips": {
+    "safe": null,
+    "daily2": null
+  },
+  "history": [],
+  "stats": {
+    "safe": {
+      "hit_rate_pct": 0,
+      "won": 0,
+      "lost": 0,
+      "void": 0,
+      "avg_odds_landed": 0,
+      "current_streak": 0,
+      "best_streak": 0,
+      "standby_days": 0
+    },
+    "daily2": {
+      "hit_rate_pct": 0,
+      "won": 0,
+      "lost": 0,
+      "void": 0,
+      "avg_odds_landed": 0,
+      "current_streak": 0,
+      "best_streak": 0,
+      "standby_days": 0
+    }
+  },
+  "last_scan_utc": "2027-01-01T00:00:00.000Z",
+  "api_calls_today": 0
+}

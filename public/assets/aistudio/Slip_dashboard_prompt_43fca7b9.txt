@@ -1,0 +1,86 @@
+Build a complete, interactive, single-page Football Analysis, Portfolio Rollover & Telegram Bot Delivery Dashboard called "EdgeTerminal". Design it like a sleek dark-slate financial trading terminal using React, Tailwind CSS, and Lucide icons.
+
+### 1. Visual Design & Theme
+- Dark terminal aesthetic: Canvas `#0B101B`, cards/panels `#131B2E`, borders `#1E293B`, primary text `#F1F5F9`, muted text `#94A3B8`.
+- Semantic accents: Emerald (`#10B981`) for +EV / Green Light / Wins; Amber (`#F59E0B`) for Active Rollovers / Lineup Checks / Warnings; Rose (`#F43F5E`) for Busted Streaks / Risks; Cyan (`#06B6D4`) for Women's Football, AI Insights, Power 12, and Telegram actions.
+- Typography: Clean sans-serif for labels, monospace (`tabular-nums`) for all odds, stakes, probabilities, EV%, and ROI% values.
+- Fully responsive: 3-zone grid on desktop, clean stacked layout on mobile.
+- All state persisted automatically in `localStorage` with a "Reset Demo Data" option.
+
+### 2. Football-Only Focus (Men's & Women's)
+- Pre-populate realistic mock daily fixtures covering both **Men's Football** (e.g., Premier League, Bundesliga, La Liga, Eredivisie, Champions League) and **Women's Football** (e.g., WSL, NWSL, Liga F, UWCL).
+- Every fixture includes:
+  - Division badge (`Men's` / `Women's`), League, Match Name, Kickoff Time (grouped into Early / Afternoon / Evening windows).
+  - Markets evaluated openly (choose whatever can realistically happen): 1X2, Over 1.5 / 2.5 Goals, BTTS, Draw No Bet (DNB), Asian Handicap, Double Chance, Team Over 0.5 / 1.5 Goals.
+  - Bookmaker Odds, Implied Probability (`1 / Odds`), Model True Probability % (editable), EV % (`(ModelProb * Odds) - 1`), xG / xGA averages, Recent Form (last 5), Head-to-Head summary, Rest Days / Fatigue flag, Lineup Status (`Confirmed XI` / `Expected` / `Unconfirmed`), and AI Reasoning Text.
+
+### 3. Sticky Top Command Bar
+- Live Portfolio Pills: Total Bankroll, Active Exposure, Reserve Pool, Settled ROI (%), Win Rate (%).
+- Dynamic Day-Mode Badge: Automatically updates to `WEEKDAY LOW-VOLUME`, `MATCHDAY NORMAL`, or `WEEKEND SURGE` based on daily fixture count and high-probability density.
+- Quick Actions: `Add Custom Match`, `Ask AI Outlook`, `Telegram Broadcast`, `Export CSV Ledger`, `Reset Demo`.
+
+### 4. Main Layout
+
+#### A. Left Panel (65% width): Daily Match & +EV Lab
+- Filter Bar: Division (`All`, `Men's`, `Women's`), League, Kickoff Window (`Early`, `Afternoon`, `Evening`), Min EV% slider, Search box.
+- Interactive Fixture Table/Cards showing all stats, EV%, Lineup badge, and two buttons: **`AI Analyze`** (opens drawer) and **`+ Add to Slip`**.
+- **Built-in Guardrails:**
+  - **Standby / No-Bet Banner:** Displays calmly when no matches pass the user's filter threshold.
+  - **Correlation Alert:** Warns if a match or league is already assigned to another active stake.
+- **Slip Builder Bar (Bottom of Left Panel):**
+  - Supports 1–3 legs max, auto-calculates **Combined Odds**, shows market friction indicator, and includes an **`Assign to Stake...`** dropdown (`S-01`..`S-10`, `1.20 + Booster Ladder`, `Weekend Ladder`, or `Power 12`) plus a **`Send to Telegram Preview`** button.
+
+#### B. Right Rail (35% width): Streaks, Weekend Surge & Quick-Send
+1. **Power 12 Full-Rollover Module**
+   - 12-node visual streak rail (`Step 1` to `Step 12`) targeting `~2.00` odds per step, **100% total rollover** (no forced skimming), non-consecutive days.
+   - Displays current stake, next target return, days elapsed in rolling window, and quick buttons: `Log Win`, `Log Loss (Reset to 1)`, `Log Void`.
+2. **1.20 + Weekend Booster Ladder (Non-Consecutive)**
+   - Dedicated full-rollover tracker built for steady `~1.20` weekday football picks combined with higher-odds weekend boosters to shorten the total step count.
+   - Editable starting stake, current step, current odds input (so each step can vary), cumulative multiplier, and `Win / Loss / Void` controls.
+3. **Weekend Surge / Staggered 3-Window Ladder**
+   - Activates on high-volume slates (Early -> Afternoon -> Evening kickoff windows).
+   - Lets the user assign one fixture per window and confirm lineups before progressing to the next window.
+
+#### C. Bottom Full-Width Section: Tabs
+1. **Tab 1: 10-Stake Portfolio Matrix (Default)**
+   - `S-01` to `S-10` independent asynchronous full-rollover units split across configurable tiers (all editable):
+     - Steady Anchors (`1.20–1.45`)
+     - Value Builders (`1.50–1.85`)
+     - Peak Runners (`1.80–2.00`)
+     - Weekend Surge / High-Volume (`1.50–2.00+` staggered)
+   - Each card displays: Stake ID, Tier badge, `Step X`, Days Since Last Bet, Active Amount, Next Target Return, Assigned Match, Status (`Waiting`, `Active`, `Complete`, `Busted`), and `Win / Loss / Void / Edit` buttons.
+2. **Tab 2: AI Match Analyst & Interactive Q&A Drawer/Tab**
+   - Select any match from today's slate to view a structured AI Breakdown:
+     - **Plain-English Reasoning:** Why this pick can happen today.
+     - **Stat Checklist:** Form, xG/xGA, H2H, motivation/schedule context, lineup check.
+     - **Risk Check:** Key counter-argument / what could break the pick.
+   - Includes a working interactive **"Ask AI About This Match"** chat interface (pre-wired to generate intelligent contextual responses from the match's data immediately, with an optional field in Settings to plug in a real Gemini API key for live LLM calls).
+3. **Tab 3: Telegram Bot & Channel Notification Center**
+   - **Settings Inputs (saved in `localStorage`):**
+     - `Bot Token` (password-masked input, e.g., from `@BotFather`)
+     - `Chat / Group / Channel ID` (e.g., `@mychannel` or `-1001234567890`)
+     - `Send Mode`: Preview Only vs Live API (`POST https://api.telegram.org/bot<TOKEN>/sendMessage` with `parse_mode: "HTML"`).
+     - **`Send Test Ping`** button that fires a real Telegram API request from the browser and shows success/error feedback in a toast.
+   - **4 Auto-Formatted Message Templates (live Telegram-style bubble preview):**
+     - `07:30 AM Early Daily Slip & Analysis` — today's selected Men's & Women's football picks, combined odds, which stake/ladder each fits, and AI reasoning.
+     - `T-60 Min Lineup Confirmation Alert` — `GREEN LIGHT` / `SWAP` / `SKIP` status based on confirmed XI and odds movement.
+     - `Weekend Surge Window Alert` — Early / Afternoon / Evening staggered ladder windows.
+     - `Post-Match Result & Streak Update` — logs `WIN / LOSS / VOID` and updates active step counts for Power 12 / 1.20+Booster / 10-Stake Matrix.
+   - **Interactive Inline Keyboard Preview:** Attach JSON `reply_markup.inline_keyboard` buttons (`[ ✅ WIN ] [ ❌ LOSS ] [ ⚪ VOID ]` and `[ 🤖 Ask AI ]`) to the preview and outgoing payload.
+   - **Action Buttons:** `Send Now to Telegram` (live `fetch` call if Bot Token + Chat ID are set), `Copy Message`, and `Copy JSON Payload` (ready for n8n / Make / Python cron scripts for 07:30 AM scheduled daily drops).
+4. **Tab 4: Analytics & Bet Ledger**
+   - Immutable searchable log of settled bets showing Date, Stake ID, Division (`Men's` / `Women's`), League, Match, Market, Taken Odds, Closing Odds, CLV Delta, Result, and P/L.
+   - Breakdown cards comparing Win Rate, ROI%, and Avg CLV for **Men's vs. Women's Football**, **Market Type**, and **Portfolio Tier**.
+5. **Tab 5: Full-Rollover Compounding Calculator**
+   - Interactive sliders for Starting Stake, Average Odds per Step, Number of Steps, and Mixed/Booster Odds overrides.
+   - Shows the exact step-by-step full rollover multiplier and payout table, plus streak probability math.
+
+### 5. Exact Calculation Rules
+- Implied Prob = `1 / odds`
+- EV % = `(modelProb * odds - 1) * 100`
+- Combined Odds = product of selected leg odds
+- CLV Delta % = `((takenOdds / closingOdds) - 1) * 100`
+- ROI % = `((totalReturned - totalStaked) / totalStaked) * 100`
+- Guard against NaN and division-by-zero on empty states.
+
+Build the complete working application cleanly with zero missing imports, zero placeholders, and polished UX toasts on every action.

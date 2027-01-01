@@ -1,0 +1,8 @@
+{
+  "name": "Remix EdgeTerminal",
+  "description": "Precision sports betting portfolio, +EV modeling, and rollover management terminal.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
