@@ -143,6 +143,29 @@ export function PitchSlipApp() {
     [notify]
   );
 
+  // Auto-refresh live state.json every 5 min when active/pending matches exist (0 extra API-Football calls)
+  useEffect(() => {
+    if (!hydrated || state.dataMode !== 'live' || !state.dataSourceUrl) return;
+    const todayLegs = state.slipsByBucket.Today;
+    const hasPendingOrLive =
+      todayLegs.safeIds.length > 0 ||
+      todayLegs.daily2Ids.length > 0 ||
+      Boolean(state.unqualifiedSlips?.safe || state.unqualifiedSlips?.daily2);
+    if (!hasPendingOrLive) return;
+
+    const interval = window.setInterval(() => {
+      void fetchLiveStateJson(state.dataSourceUrl, false);
+    }, 5 * 60 * 1000);
+    return () => window.clearInterval(interval);
+  }, [
+    hydrated,
+    state.dataMode,
+    state.dataSourceUrl,
+    state.slipsByBucket.Today,
+    state.unqualifiedSlips,
+    fetchLiveStateJson,
+  ]);
+
   const handleRefresh = () => {
     if (state.dataMode === 'live' && state.dataSourceUrl) {
       void fetchLiveStateJson(state.dataSourceUrl, true);
@@ -533,6 +556,7 @@ export function PitchSlipApp() {
             daily2Status={bucketData?.daily2Status ?? 'Pending'}
             weeklyRollout={state.weeklyRollout}
             extraSlips={state.extraSlips}
+            unqualifiedSlips={state.unqualifiedSlips}
             onSetLaneStatus={handleSetLaneStatus}
             onCopyLaneSlip={handleCopyLaneSlip}
             onAskAiLane={handleAskAiLane}
@@ -564,6 +588,8 @@ export function PitchSlipApp() {
             history={state.history}
             calendarDays={state.calendarDays}
             remoteStatsOverride={state.remoteStatsOverride}
+            unqualifiedStats={state.unqualifiedStats}
+            unqualifiedHistory={state.unqualifiedHistory}
             onExportedCsv={(count) =>
               notify('success', 'CSV exported', `${count} rows downloaded.`)
             }

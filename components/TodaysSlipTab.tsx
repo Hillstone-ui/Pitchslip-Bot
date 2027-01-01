@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeftRight,
   BarChart2,
   Bot,
@@ -41,6 +42,7 @@ import type {
   SlipLane,
   SlipLeg,
   SlipStatus,
+  UnqualifiedSlipSummary,
   WeeklyRolloutSummary,
 } from '@/lib/pitch-types';
 import { FormDots } from './FormDots';
@@ -58,6 +60,10 @@ interface TodaysSlipTabProps {
   daily2Status: SlipStatus;
   weeklyRollout?: WeeklyRolloutSummary | null;
   extraSlips?: ExtraSlipSummary[];
+  unqualifiedSlips?: {
+    safe: UnqualifiedSlipSummary | null;
+    daily2: UnqualifiedSlipSummary | null;
+  } | null;
   onSetLaneStatus: (lane: SlipLane, status: 'Won' | 'Lost' | 'Void') => void;
   onCopyLaneSlip: (lane: SlipLane, legs: SlipLeg[], dateIso: string) => void;
   onAskAiLane: (lane: SlipLane, legs: SlipLeg[]) => void;
@@ -68,6 +74,58 @@ interface TodaysSlipTabProps {
     bucket: DateFilter,
     replaceIndex?: number
   ) => void;
+}
+
+function LiveStatusBadge({ leg }: { leg: SlipLeg }) {
+  const status = leg.matchStatus;
+  const hasLive =
+    status &&
+    status !== 'NS' &&
+    status !== 'TBD' &&
+    (leg.liveScore || status === 'HT' || status === 'FT' || status === 'PST' || status === 'CANC');
+  if (!hasLive) return null;
+
+  const isInPlay = ['1H', 'HT', '2H', 'ET', 'BT', 'P', 'LIVE', 'INT'].includes(status);
+  const timeText =
+    status === 'HT'
+      ? 'HT'
+      : isInPlay && leg.elapsed
+        ? `${status} ${leg.elapsed}'`
+        : status;
+
+  const outcome = leg.liveOutcome || 'pending';
+  const badgeStyle =
+    outcome === 'won'
+      ? 'bg-[#DCFCE7] text-[#15803D]'
+      : outcome === 'lost' || outcome === 'losing'
+        ? 'bg-[#FEE2E2] text-[#B91C1C]'
+        : outcome === 'winning'
+          ? 'bg-[#ECF7F2] text-[#0F6B4B]'
+          : 'bg-[#FEF3C7] text-[#B45309]';
+
+  const outcomeLabel =
+    outcome === 'winning'
+      ? 'Winning'
+      : outcome === 'losing'
+        ? 'Losing'
+        : outcome === 'won'
+          ? 'Won'
+          : outcome === 'lost'
+            ? 'Lost'
+            : outcome === 'void'
+              ? 'Void'
+              : '';
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums whitespace-nowrap ${badgeStyle}`}
+    >
+      {isInPlay && <span className="h-1.5 w-1.5 rounded-full bg-current animate-pulse" />}
+      <span>{timeText}</span>
+      {leg.liveScore && <span>· {leg.liveScore}</span>}
+      {outcomeLabel && <span>· {outcomeLabel}</span>}
+    </span>
+  );
 }
 
 const WEEKDAYS_MINI = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -239,6 +297,7 @@ function CompactLaneCard({
                     <Clock className="h-2.5 w-2.5" aria-hidden="true" />
                     {formatLocalKickoff(leg.kickoffUtc, kickoffTz)}
                   </span>
+                  <LiveStatusBadge leg={leg} />
                 </div>
 
                 <span
@@ -485,6 +544,7 @@ export function TodaysSlipTab({
   daily2Status,
   weeklyRollout,
   extraSlips,
+  unqualifiedSlips,
   onSetLaneStatus,
   onCopyLaneSlip,
   onAskAiLane,
@@ -800,6 +860,117 @@ export function TodaysSlipTab({
           onAnalyzeMatch={onAnalyzeMatch}
         />
       </div>
+
+      {/* Red Warning Box — ONLY shown when BOTH lanes have zero qualified slips today */}
+      {activeBucket === 'Today' &&
+        safeLegs.length === 0 &&
+        daily2Legs.length === 0 &&
+        (!extraSlips || extraSlips.length === 0) &&
+        (unqualifiedSlips?.safe || unqualifiedSlips?.daily2) && (
+          <section className="rounded-xl border-2 border-[#DC2626]/50 bg-[#FEF2F2] p-4 shadow-sm space-y-3">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="flex items-start gap-2.5">
+                <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#FEE2E2] text-[#B91C1C]">
+                  <AlertTriangle className="h-4 w-4" aria-hidden="true" />
+                </span>
+                <div>
+                  <h3 className="text-[14px] font-bold text-[#991B1B]">
+                    NOT QUALIFIED · HIGH RISK FALLBACK
+                  </h3>
+                  <p className="text-[12px] text-[#B91C1C]">
+                    Zero qualified slips met today’s strict rules. Shown for visibility only — paper-tracked separately and excluded from official Hit Rate, ROI, and Weekly Rollout.
+                  </p>
+                </div>
+              </div>
+              <span className="rounded-full bg-[#DC2626] px-2.5 py-0.5 text-[10.5px] font-bold text-white whitespace-nowrap">
+                Risky / Skip Advised
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+              {(['safe', 'daily2'] as SlipLane[]).map((lane) => {
+                const slip = unqualifiedSlips?.[lane];
+                const label =
+                  lane === 'safe'
+                    ? 'Safe Anchor Range (1.30–1.40)'
+                    : 'Daily 2.00 Range (1.90–2.15)';
+                if (!slip) {
+                  return (
+                    <div
+                      key={lane}
+                      className="rounded-lg border border-dashed border-[#FCA5A5] bg-white/75 p-3 text-[12px] text-[#991B1B]"
+                    >
+                      <div className="font-bold">{label}</div>
+                      <p className="mt-0.5 text-[11.5px] text-[#B91C1C]">
+                        No extra fixture with odds available for this fallback slot.
+                      </p>
+                    </div>
+                  );
+                }
+                return (
+                  <div
+                    key={lane}
+                    className="rounded-lg border border-[#FCA5A5] bg-white p-3.5 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="rounded-full bg-[#FEE2E2] px-2 py-0.5 text-[10.5px] font-bold text-[#B91C1C]">
+                        {label}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${getStatusPillClass(
+                            slip.status
+                          )}`}
+                        >
+                          {slip.status}
+                        </span>
+                        <span className="font-mono text-[13px] font-bold text-[#991B1B] tabular-nums">
+                          @ {formatOddsBadge(slip.combinedOdds)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="divide-y divide-[#FEE2E2]">
+                      {slip.legs.map((leg) => (
+                        <div key={leg.id} className="py-1.5 space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onAnalyzeMatch(leg.id)}
+                              className="text-left text-[13px] font-bold text-[#111827] hover:underline"
+                            >
+                              {leg.homeTeam} vs {leg.awayTeam}
+                            </button>
+                            <div className="flex items-center gap-1.5">
+                              <LiveStatusBadge leg={leg} />
+                              <span className="rounded bg-[#FEE2E2] px-1.5 py-0.5 font-mono text-[11px] font-bold text-[#991B1B] tabular-nums">
+                                {leg.pick} · {formatOddsBadge(leg.odds)}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="text-[11px] text-[#64748B]">
+                            {leg.league} · {formatLocalKickoff(leg.kickoffUtc, kickoffTz)} · {leg.reason}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {slip.failedRules.length > 0 && (
+                      <div className="rounded-md bg-[#FEF2F2] px-2.5 py-1.5 text-[11px] text-[#991B1B]">
+                        <strong>Failed rule(s):</strong> {slip.failedRules.join(' · ')}
+                      </div>
+                    )}
+                    {slip.aiNote && (
+                      <div className="text-[11px] text-[#7F1D1D]">
+                        <strong>AI ({slip.aiVerdict}):</strong> {slip.aiNote}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
       {/* Weekly Rollout Progress & Carryover Bonus Slips (Live Only When Present) */}
       {(weeklyRollout || (extraSlips && extraSlips.length > 0)) && activeBucket === 'Today' && (

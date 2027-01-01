@@ -9,10 +9,13 @@ import type {
   MarketCategory,
   PitchSlipState,
   RemoteLegJson,
+  RemoteSlipJson,
   RemoteStateJson,
   SlipLane,
   SlipLeg,
   SlipStatus,
+  UnqualifiedHistoryItem,
+  UnqualifiedSlipSummary,
 } from './pitch-types';
 
 export function todayIsoDate(): string {
@@ -398,6 +401,10 @@ export function mergeRemoteStateJson(
         typeof raw.bookmakers_count === 'number' ? raw.bookmakers_count : undefined,
       aiVerdict: slipMeta?.ai_verdict,
       aiNote: slipMeta?.ai_note,
+      matchStatus: raw.match_status,
+      elapsed: raw.elapsed ?? null,
+      liveScore: raw.live_score ?? null,
+      liveOutcome: raw.live_outcome,
     };
   };
 
@@ -588,6 +595,101 @@ export function mergeRemoteStateJson(
       }
     : null;
 
+  const hasAnyQualifiedToday =
+    safeIds.length > 0 || daily2Ids.length > 0 || extraSlips.length > 0;
+
+  const mapUnqSlip = (rawSlip: RemoteSlipJson | null | undefined, lane: SlipLane): UnqualifiedSlipSummary | null => {
+    if (!rawSlip || !Array.isArray(rawSlip.legs) || rawSlip.legs.length === 0) return null;
+    const legs = rawSlip.legs.map((raw, lIdx) => {
+      const leg = convertLeg(raw, lIdx, lane, {
+        ai_verdict: rawSlip.ai_verdict,
+        ai_note: rawSlip.ai_note,
+      });
+      if (!newFixtures.some((f) => f.id === leg.id)) {
+        newFixtures.push(leg);
+      }
+      return leg;
+    });
+    return {
+      id: rawSlip.id || `unq-${rawSlip.date}-${lane}`,
+      date: rawSlip.date,
+      lane,
+      status: rawSlip.status || 'Pending',
+      combinedOdds: Number(rawSlip.combined_odds) || computeCombinedOdds(legs),
+      avgConfidencePct: rawSlip.avg_confidence_pct,
+      avgEdgePct: rawSlip.avg_edge_pct,
+      failedRules: Array.isArray(rawSlip.failed_rules) ? rawSlip.failed_rules : [],
+      aiVerdict: rawSlip.ai_verdict,
+      aiNote: rawSlip.ai_note,
+      legs,
+    };
+  };
+
+  const unqualifiedSlips =
+    !hasAnyQualifiedToday && remote.unqualified_slips
+      ? {
+          safe: mapUnqSlip(remote.unqualified_slips.safe, 'safe'),
+          daily2: mapUnqSlip(remote.unqualified_slips.daily2, 'daily2'),
+        }
+      : { safe: null, daily2: null };
+
+  const unqualifiedHistory: UnqualifiedHistoryItem[] = Array.isArray(remote.unqualified_history)
+    ? remote.unqualified_history.map((h, i) => ({
+        id: h.id || `unq-hist-${i}-${h.date}`,
+        dateIso: h.date,
+        lane: h.lane === 'daily2' ? 'daily2' : 'safe',
+        matchOrSlip: h.match,
+        league: h.league || 'Men’s Football',
+        market: h.market,
+        odds: Number(h.odds) || 1.35,
+        score: h.score || '—',
+        result: h.result,
+        profitUnits:
+          typeof h.profit_units === 'number'
+            ? h.profit_units
+            : h.result === 'Won'
+              ? Number(((Number(h.odds) || 1) - 1).toFixed(2))
+              : h.result === 'Lost'
+                ? -1
+                : 0,
+        failedRules: Array.isArray(h.failed_rules) ? h.failed_rules : [],
+      }))
+    : [];
+
+  const unqualifiedStats =
+    remote.unqualified_stats?.safe && remote.unqualified_stats?.daily2
+      ? {
+          safe: {
+            hitRatePct: remote.unqualified_stats.safe.hit_rate_pct,
+            won: remote.unqualified_stats.safe.won,
+            lost: remote.unqualified_stats.safe.lost,
+            voided: remote.unqualified_stats.safe.void,
+            avgOddsLanded: remote.unqualified_stats.safe.avg_odds_landed ?? 0,
+            currentStreak: remote.unqualified_stats.safe.current_streak,
+            bestStreak: remote.unqualified_stats.safe.best_streak,
+            last10: [],
+            standbyDays: 0,
+            unitsStaked: remote.unqualified_stats.safe.units_staked ?? 0,
+            profitUnits: remote.unqualified_stats.safe.profit_units ?? 0,
+            roiPct: remote.unqualified_stats.safe.roi_pct ?? 0,
+          },
+          daily2: {
+            hitRatePct: remote.unqualified_stats.daily2.hit_rate_pct,
+            won: remote.unqualified_stats.daily2.won,
+            lost: remote.unqualified_stats.daily2.lost,
+            voided: remote.unqualified_stats.daily2.void,
+            avgOddsLanded: remote.unqualified_stats.daily2.avg_odds_landed ?? 0,
+            currentStreak: remote.unqualified_stats.daily2.current_streak,
+            bestStreak: remote.unqualified_stats.daily2.best_streak,
+            last10: [],
+            standbyDays: 0,
+            unitsStaked: remote.unqualified_stats.daily2.units_staked ?? 0,
+            profitUnits: remote.unqualified_stats.daily2.profit_units ?? 0,
+            roiPct: remote.unqualified_stats.daily2.roi_pct ?? 0,
+          },
+        }
+      : null;
+
   const customFixtures = prev.fixtures.filter((f) => f.isCustom);
 
   return {
@@ -624,6 +726,9 @@ export function mergeRemoteStateJson(
     remoteStatsOverride,
     weeklyRollout,
     extraSlips,
+    unqualifiedSlips,
+    unqualifiedHistory,
+    unqualifiedStats,
     calendarDays,
     history: mappedHistory,
   };

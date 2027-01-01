@@ -35,12 +35,15 @@ import type {
   LaneStats,
   MarketCategory,
   SlipLane,
+  UnqualifiedHistoryItem,
 } from '@/lib/pitch-types';
 
 interface ResultsHistoryTabProps {
   history: HistoryItem[];
   calendarDays: Record<string, CalendarSummary>;
   remoteStatsOverride: { safe: LaneStats; daily2: LaneStats } | null;
+  unqualifiedStats?: { safe: LaneStats; daily2: LaneStats } | null;
+  unqualifiedHistory?: UnqualifiedHistoryItem[];
   onExportedCsv: (count: number) => void;
 }
 
@@ -331,6 +334,8 @@ export function ResultsHistoryTab({
   history,
   calendarDays,
   remoteStatsOverride,
+  unqualifiedStats,
+  unqualifiedHistory,
   onExportedCsv,
 }: ResultsHistoryTabProps) {
   const todayKey = todayIsoDate();
@@ -602,6 +607,44 @@ export function ResultsHistoryTab({
           stats={daily2Stats}
         />
       </div>
+
+      {/* Separate Paper-Track Record for NOT QUALIFIED Fallback Slips */}
+      {unqualifiedStats &&
+        ((unqualifiedStats.safe.unitsStaked ?? 0) +
+          (unqualifiedStats.daily2.unitsStaked ?? 0) >
+          0 ||
+          (unqualifiedHistory && unqualifiedHistory.length > 0)) && (
+          <section className="rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] px-4 py-3 text-[12px] flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="font-bold text-[#991B1B]">
+                Paper-Track Only · NOT QUALIFIED Fallbacks (Excluded from Official Stats)
+              </div>
+              <p className="text-[11px] text-[#B91C1C]">
+                Separate tracking so you can verify whether skipping weak days protects ROI.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-4 font-mono text-[11.5px] tabular-nums">
+              <span className="text-[#991B1B]">
+                Safe:{' '}
+                <strong>
+                  {unqualifiedStats.safe.won}-{unqualifiedStats.safe.lost}
+                </strong>{' '}
+                ({(unqualifiedStats.safe.profitUnits ?? 0) >= 0 ? '+' : ''}
+                {(unqualifiedStats.safe.profitUnits ?? 0).toFixed(2)}u ·{' '}
+                {(unqualifiedStats.safe.roiPct ?? 0).toFixed(1)}% ROI)
+              </span>
+              <span className="text-[#991B1B]">
+                Daily 2.00:{' '}
+                <strong>
+                  {unqualifiedStats.daily2.won}-{unqualifiedStats.daily2.lost}
+                </strong>{' '}
+                ({(unqualifiedStats.daily2.profitUnits ?? 0) >= 0 ? '+' : ''}
+                {(unqualifiedStats.daily2.profitUnits ?? 0).toFixed(2)}u ·{' '}
+                {(unqualifiedStats.daily2.roiPct ?? 0).toFixed(1)}% ROI)
+              </span>
+            </div>
+          </section>
+        )}
 
       {/* Middle Row: Dual-Dot Calendar (left) + Selected Day Detail Card (right) */}
       <section className="rounded-xl border border-[#E5E9E7] bg-white p-5 shadow-sm">

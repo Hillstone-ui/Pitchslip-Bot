@@ -43,6 +43,10 @@ export interface SlipLeg {
   bookmakersCount?: number;
   aiVerdict?: 'APPROVE' | 'CAUTION' | 'REJECT';
   aiNote?: string;
+  matchStatus?: string;
+  elapsed?: number | null;
+  liveScore?: string | null;
+  liveOutcome?: 'pending' | 'winning' | 'losing' | 'won' | 'lost' | 'void';
   isCustom?: boolean;
 }
 
@@ -83,6 +87,34 @@ export interface ExtraSlipSummary {
   aiVerdict?: 'APPROVE' | 'CAUTION' | 'REJECT';
   aiNote?: string;
   legs: SlipLeg[];
+}
+
+export interface UnqualifiedSlipSummary {
+  id: string;
+  date: string;
+  lane: SlipLane;
+  status: SlipStatus;
+  combinedOdds: number;
+  avgConfidencePct?: number;
+  avgEdgePct?: number;
+  failedRules: string[];
+  aiVerdict?: 'APPROVE' | 'CAUTION' | 'REJECT';
+  aiNote?: string;
+  legs: SlipLeg[];
+}
+
+export interface UnqualifiedHistoryItem {
+  id: string;
+  dateIso: string;
+  lane: SlipLane;
+  matchOrSlip: string;
+  league: string;
+  market: string;
+  odds: number;
+  score: string;
+  result: 'Won' | 'Lost' | 'Void';
+  profitUnits: number;
+  failedRules: string[];
 }
 
 export interface HistoryItem {
@@ -143,6 +175,10 @@ export interface RemoteLegJson {
   confidence_pct?: number;
   edge_pct?: number;
   bookmakers_count?: number;
+  match_status?: string;
+  elapsed?: number | null;
+  live_score?: string | null;
+  live_outcome?: 'pending' | 'winning' | 'losing' | 'won' | 'lost' | 'void';
 }
 
 export interface RemoteSlipJson {
@@ -150,6 +186,8 @@ export interface RemoteSlipJson {
   date: string;
   lane?: SlipLane;
   is_bonus?: boolean;
+  qualified?: boolean;
+  failed_rules?: string[];
   status: SlipStatus;
   combined_odds: number;
   avg_confidence_pct?: number;
@@ -179,6 +217,10 @@ export interface RemoteStateJson {
     daily2: RemoteSlipJson | null;
   };
   extra_slips?: RemoteSlipJson[];
+  unqualified_slips?: {
+    safe: RemoteSlipJson | null;
+    daily2: RemoteSlipJson | null;
+  };
   history: Array<{
     id?: string;
     date: string;
@@ -195,7 +237,24 @@ export interface RemoteStateJson {
     reason?: string;
     notes?: string;
   }>;
+  unqualified_history?: Array<{
+    id?: string;
+    date: string;
+    lane: SlipLane;
+    match: string;
+    league?: string;
+    market: string;
+    odds: number;
+    score?: string;
+    result: 'Won' | 'Lost' | 'Void';
+    profit_units?: number;
+    failed_rules?: string[];
+  }>;
   stats: {
+    safe: RemoteLaneStatsJson;
+    daily2: RemoteLaneStatsJson;
+  };
+  unqualified_stats?: {
     safe: RemoteLaneStatsJson;
     daily2: RemoteLaneStatsJson;
   };
@@ -247,6 +306,12 @@ export interface PitchSlipState {
   remoteStatsOverride: { safe: LaneStats; daily2: LaneStats } | null;
   weeklyRollout?: WeeklyRolloutSummary | null;
   extraSlips?: ExtraSlipSummary[];
+  unqualifiedSlips?: {
+    safe: UnqualifiedSlipSummary | null;
+    daily2: UnqualifiedSlipSummary | null;
+  } | null;
+  unqualifiedHistory?: UnqualifiedHistoryItem[];
+  unqualifiedStats?: { safe: LaneStats; daily2: LaneStats } | null;
   calendarDays: Record<string, CalendarSummary>;
   history: HistoryItem[];
 }

@@ -4,17 +4,21 @@ on:
   schedule:
     # Morning scan for today's Men's slips (07:00 UTC)
     - cron: '0 7 * * *'
+    # Near-live score, HT, Goal & FT updates every 30 min during peak match hours (12:00–22:00 UTC)
+    - cron: '*/30 12-21 * * *'
+    - cron: '0 22 * * *'
     # Evening settle & Telegram results (22:30 UTC)
     - cron: '30 22 * * *'
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Run mode (auto, morning, settle)'
+        description: 'Run mode (auto, morning, live, settle)'
         required: false
         default: 'morning'
         type: choice
         options:
           - morning
+          - live
           - settle
           - auto
       dry_run:

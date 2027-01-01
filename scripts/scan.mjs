@@ -1,6 +1,7 @@
 /**
- * PitchSlip Live Scanner, Quantitative Scorer, Weekly Rollout & Telegram Notifier
- * Men's Football Only · Zero external npm dependencies (Node.js 20+)
+ * PitchSlip Live Scanner, Quantitative Scorer, Weekly Rollout,
+ * Live Score Tracker & Telegram Notifier (Men's Football Only)
+ * Zero external npm dependencies (Node.js 20+)
  *
  * Required GitHub Actions Secrets:
  *   FOOTBALL_API_KEY    - API-Football (api-sports.io) key (free tier: 100 req/day, 10 req/min)
@@ -8,10 +9,10 @@
  *   TELEGRAM_CHAT_ID    - Target chat/channel ID
  *
  * Optional GitHub Actions Secrets:
- *   GEMINI_API_KEY      - Enables optional Gemini second-opinion risk review (gemini-helium)
+ *   GEMINI_API_KEY      - Optional Gemini second-opinion risk review (gemini-helium)
  *
  * Optional env vars:
- *   SCAN_MODE           - "morning" | "settle" | "auto" (default: "auto")
+ *   SCAN_MODE           - "morning" | "live" | "settle" | "auto" (default: "auto")
  *   DRY_RUN             - "true" to skip saving state.json and sending Telegram
  */
 
@@ -32,35 +33,45 @@ const DRY_RUN = process.env.DRY_RUN === 'true';
 // API-Football free-tier safety limits
 const MAX_FREE_ODDS_PAGE = 3;
 const MAX_CALLS_PER_RUN = 28;
-const MAX_CALLS_PER_MINUTE = 8; // Free plan allows 10/min — keep safety margin
+const MAX_CALLS_PER_MINUTE = 8; // Free plan allows 10/min
 const MAX_PREDICTION_CHECKS = 6;
 const MAX_INJURY_CHECKS = 3;
 const KICKOFF_BUFFER_MIN = 45;
 
-// Weekly rollout budget (balanced-strict discipline)
+// Weekly rollout budget (balanced-strict discipline, qualified slips only)
 const WEEKLY_TARGETS = {
   safe: 7,
   daily2: 7,
 };
 const MAX_BONUS_SLIPS_PER_LANE_PER_DAY = 1;
 
+// Qualified lane thresholds
+const SAFE_RULE = {
+  minOdds: 1.3,
+  maxOdds: 1.4,
+  allowedPicks: new Set(['1X', 'O1.5', 'Home']),
+  maxSingleHomeOdd: 1.42,
+  minLegConfidence: 68,
+  minAvgEdge: -2.5,
+};
+const DAILY2_RULE = {
+  minOdds: 1.9,
+  maxOdds: 2.15,
+  allowedPicks: new Set(['1X', 'O1.5', 'BTTS', 'Home']),
+  minLegConfidence: 58,
+  minAvgEdge: -1.0,
+};
+
 // Major Men's leagues & cups (API-Football league IDs)
 const MENS_LEAGUE_IDS = new Set([
-  // UEFA club competitions
-  2, 3, 848,
-  // Top 5 European leagues
-  39, 140, 135, 78, 61,
-  // Major European domestic leagues
-  88, 94, 179, 144, 203, 218, 207, 119, 103, 113,
-  // Strong second-tier leagues
-  40, 141, 136, 79,
-  // Major domestic cups (down-ranked for rotation risk)
-  45, 48, 143, 137, 81, 66,
-  // Global & regional Men's leagues/cups
-  301, 307, 253, 71, 128, 12, 20,
+  2, 3, 848, // UEFA competitions
+  39, 140, 135, 78, 61, // Top 5 Europe
+  88, 94, 179, 144, 203, 218, 207, 119, 103, 113, // Major Europe domestic
+  40, 141, 136, 79, // Strong 2nd tiers
+  45, 48, 143, 137, 81, 66, // Domestic cups (penalized for rotation risk)
+  301, 307, 253, 71, 128, 12, 20, // Global & regional Men's leagues/cups
 ]);
 
-// Domestic cups penalized for squad rotation risk
 const CUP_LEAGUE_IDS = new Set([45, 48, 143, 137, 81, 66]);
 
 const LEAGUE_PRIORITY = new Map([
@@ -77,6 +88,10 @@ const EXCLUDED_KEYWORDS = [
   'u19', 'u20', 'u21', 'u23', 'youth', 'reserve', 'friendly',
 ];
 
+const IN_PLAY_STATUSES = new Set(['1H', 'HT', '2H', 'ET', 'BT', 'P', 'LIVE', 'INT']);
+const FINISHED_STATUSES = new Set(['FT', 'AET', 'PEN']);
+const VOID_STATUSES = new Set(['PST', 'CANC', 'ABD', 'AWD', 'WO']);
+
 let apiCallsUsed = 0;
 const requestTimestamps = [];
 
@@ -91,8 +106,8 @@ function todayUtcIso() {
 function isoWeekdayMon1(dateStr) {
   const [y, m, d] = dateStr.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d));
-  const day = dt.getUTCDay(); // 0=Sun..6=Sat
-  return day === 0 ? 7 : day; // 1=Mon..7=Sun
+  const day = dt.getUTCDay();
+  return day === 0 ? 7 : day;
 }
 
 function isoWeekKey(dateStr) {
@@ -114,9 +129,7 @@ function median(values) {
   if (!values.length) return 0;
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 0
-    ? (sorted[mid - 1] + sorted[mid]) / 2
-    : sorted[mid];
+  return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
 }
 
 function parsePct(val, fallback = 0) {
@@ -132,12 +145,8 @@ function parseAvg(val, fallback = 1.25) {
 
 function parseFormArray(formStr) {
   if (!formStr || typeof formStr !== 'string') return null;
-  const cleaned = formStr
-    .toUpperCase()
-    .replace(/[^WDL]/g, '')
-    .slice(-5);
-  if (cleaned.length === 0) return null;
-  return cleaned.split('');
+  const cleaned = formStr.toUpperCase().replace(/[^WDL]/g, '').slice(-5);
+  return cleaned.length > 0 ? cleaned.split('') : null;
 }
 
 function formPointsRatio(formArr) {
@@ -159,7 +168,6 @@ function round1(n) {
 }
 
 function poissonCdf(lambda, k) {
-  // P(X <= k)
   let term = Math.exp(-lambda);
   let sum = term;
   for (let i = 1; i <= k; i++) {
@@ -192,8 +200,16 @@ function loadState() {
       return {
         active_slips: parsed.active_slips || { safe: null, daily2: null },
         extra_slips: Array.isArray(parsed.extra_slips) ? parsed.extra_slips : [],
+        unqualified_slips: parsed.unqualified_slips || { safe: null, daily2: null },
         history: Array.isArray(parsed.history) ? parsed.history : [],
+        unqualified_history: Array.isArray(parsed.unqualified_history)
+          ? parsed.unqualified_history
+          : [],
         stats: parsed.stats || { safe: emptyLaneStats(), daily2: emptyLaneStats() },
+        unqualified_stats: parsed.unqualified_stats || {
+          safe: emptyLaneStats(),
+          daily2: emptyLaneStats(),
+        },
         market_stats: parsed.market_stats || {},
         weekly_rollout: parsed.weekly_rollout || null,
         last_scan_utc: parsed.last_scan_utc || new Date().toISOString(),
@@ -203,7 +219,11 @@ function loadState() {
           last_settled_ids: Array.isArray(parsed.meta?.last_settled_ids)
             ? parsed.meta.last_settled_ids
             : [],
+          last_unqualified_settled_ids: Array.isArray(parsed.meta?.last_unqualified_settled_ids)
+            ? parsed.meta.last_unqualified_settled_ids
+            : [],
           standby_dates: parsed.meta?.standby_dates || { safe: [], daily2: [] },
+          live_alerts_sent: parsed.meta?.live_alerts_sent || {},
         },
       };
     }
@@ -213,8 +233,11 @@ function loadState() {
   return {
     active_slips: { safe: null, daily2: null },
     extra_slips: [],
+    unqualified_slips: { safe: null, daily2: null },
     history: [],
+    unqualified_history: [],
     stats: { safe: emptyLaneStats(), daily2: emptyLaneStats() },
+    unqualified_stats: { safe: emptyLaneStats(), daily2: emptyLaneStats() },
     market_stats: {},
     weekly_rollout: null,
     last_scan_utc: new Date().toISOString(),
@@ -222,7 +245,9 @@ function loadState() {
     meta: {
       last_morning_sent_date: '',
       last_settled_ids: [],
+      last_unqualified_settled_ids: [],
       standby_dates: { safe: [], daily2: [] },
+      live_alerts_sent: {},
     },
   };
 }
@@ -319,9 +344,7 @@ function extractCandidates(oddsRows, fixtureMap) {
 
     const kickoffUtc = fx.fixture?.date || new Date().toISOString();
     const kickoffMs = new Date(kickoffUtc).getTime();
-    if (Number.isFinite(kickoffMs) && kickoffMs < minKickoffMs) {
-      continue; // Kickoff buffer guardrail (< 45 min)
-    }
+    if (Number.isFinite(kickoffMs) && kickoffMs < minKickoffMs) continue;
 
     const leagueId = Number(fx.league?.id);
     const leagueName = fx.league?.name || 'Men’s Football';
@@ -333,7 +356,6 @@ function extractCandidates(oddsRows, fixtureMap) {
     const bookmakers = Array.isArray(row.bookmakers) ? row.bookmakers : [];
     if (bookmakers.length === 0) continue;
 
-    // Collect odds across ALL bookmakers per market
     const bucket = {
       dc1x: [], dcX2: [], dc12: [],
       o15: [], u15: [],
@@ -388,11 +410,9 @@ function extractCandidates(oddsRows, fixtureMap) {
       if (med < minOdd || med > maxOdd) return;
 
       const bestRaw = Math.max(...oddsList);
-      // Protect against bad outlier lines from single stale bookmaker
       const outlierFlag = oddsList.length >= 3 && bestRaw > med * 1.18;
       const selectedOdd = outlierFlag ? med : Math.min(bestRaw, med * 1.06);
 
-      // Compute vig-adjusted fair implied probability when complementary sides exist
       let fairImplied = 1 / med;
       const oppMedians = (oppLists || [])
         .filter((arr) => arr.length > 0)
@@ -404,7 +424,6 @@ function extractCandidates(oddsRows, fixtureMap) {
           fairImplied = (1 / med) / rawSum;
         }
       } else if (suffix === '1x' && bucket.away.length > 0) {
-        // Complement of 1X is Away Win
         const awayMed = median(bucket.away);
         const rawSum = 1 / med + 1 / awayMed;
         if (rawSum > 0.95 && rawSum < 1.25) {
@@ -442,47 +461,20 @@ function extractCandidates(oddsRows, fixtureMap) {
     };
 
     pushMarket({
-      suffix: '1x',
-      market: 'Double Chance: 1X',
-      marketCategory: 'Double Chance',
-      pick: '1X',
-      oddsList: bucket.dc1x,
-      oppLists: null,
-      minOdd: 1.08,
-      maxOdd: 1.48,
+      suffix: '1x', market: 'Double Chance: 1X', marketCategory: 'Double Chance',
+      pick: '1X', oddsList: bucket.dc1x, oppLists: null, minOdd: 1.08, maxOdd: 1.55,
     });
-
     pushMarket({
-      suffix: 'o15',
-      market: 'Over/Under: Over 1.5',
-      marketCategory: 'Over 1.5 Goals',
-      pick: 'O1.5',
-      oddsList: bucket.o15,
-      oppLists: [bucket.u15],
-      minOdd: 1.12,
-      maxOdd: 1.45,
+      suffix: 'o15', market: 'Over/Under: Over 1.5', marketCategory: 'Over 1.5 Goals',
+      pick: 'O1.5', oddsList: bucket.o15, oppLists: [bucket.u15], minOdd: 1.12, maxOdd: 1.55,
     });
-
     pushMarket({
-      suffix: 'btts',
-      market: 'BTTS: Yes',
-      marketCategory: 'BTTS',
-      pick: 'BTTS',
-      oddsList: bucket.bttsYes,
-      oppLists: [bucket.bttsNo],
-      minOdd: 1.45,
-      maxOdd: 1.92,
+      suffix: 'btts', market: 'BTTS: Yes', marketCategory: 'BTTS',
+      pick: 'BTTS', oddsList: bucket.bttsYes, oppLists: [bucket.bttsNo], minOdd: 1.42, maxOdd: 2.05,
     });
-
     pushMarket({
-      suffix: 'home',
-      market: '1X2: Home Win',
-      marketCategory: 'Match Winner',
-      pick: 'Home',
-      oddsList: bucket.home,
-      oppLists: [bucket.draw, bucket.away],
-      minOdd: 1.22,
-      maxOdd: 1.72,
+      suffix: 'home', market: '1X2: Home Win', marketCategory: 'Match Winner',
+      pick: 'Home', oddsList: bucket.home, oppLists: [bucket.draw, bucket.away], minOdd: 1.18, maxOdd: 2.25,
     });
   }
 
@@ -515,22 +507,17 @@ async function fetchTargetOdds(dateStr, filteredFixtures) {
         console.warn(`[Scan] Skipping fixture ${fx.fixture.id} odds: ${err.message}`);
       }
     }
-    console.log(
-      `[Scan] Checked odds for ${calls} fixture(s) directly → ${allOddsRows.length} odds entries.`
-    );
+    console.log(`[Scan] Checked odds for ${calls} fixture(s) directly → ${allOddsRows.length} odds entries.`);
     return allOddsRows;
   }
 
-  // Larger slates: group by league + season, sorted by league priority (non-cups first)
   const leagueGroups = new Map();
   for (const fx of prioritized) {
     const leagueId = fx.league?.id;
     const season = fx.league?.season;
     if (!leagueId || !season) continue;
     const key = `${leagueId}:${season}`;
-    if (!leagueGroups.has(key)) {
-      leagueGroups.set(key, { leagueId, season });
-    }
+    if (!leagueGroups.has(key)) leagueGroups.set(key, { leagueId, season });
   }
 
   for (const { leagueId, season } of [...leagueGroups.values()].slice(0, 8)) {
@@ -555,9 +542,7 @@ async function fetchTargetOdds(dateStr, filteredFixtures) {
     }
   }
 
-  console.log(
-    `[Scan] Checked ${calls} league odds request(s) (max page ${MAX_FREE_ODDS_PAGE}) → ${allOddsRows.length} odds entries.`
-  );
+  console.log(`[Scan] Checked ${calls} league odds request(s) (max page ${MAX_FREE_ODDS_PAGE}) → ${allOddsRows.length} odds entries.`);
   return allOddsRows;
 }
 
@@ -567,7 +552,6 @@ async function fetchTargetOdds(dateStr, filteredFixtures) {
 async function enrichWithPredictions(candidates) {
   if (candidates.length === 0) return candidates;
 
-  // Group candidates by fixture and shortlist best fixtures for deep stats check
   const byFixture = new Map();
   for (const c of candidates) {
     const existing = byFixture.get(c.fixtureId) || {
@@ -604,15 +588,12 @@ async function enrichWithPredictions(candidates) {
   }
   console.log(`[Predictions] Loaded real stats for ${predMap.size}/${shortlistedIds.length} shortlisted fixture(s).`);
 
-  // Optional injuries check on top 3 fixtures with predictions
   const injuryMap = new Map();
   for (const fixtureId of [...predMap.keys()].slice(0, MAX_INJURY_CHECKS)) {
     if (apiCallsUsed >= MAX_CALLS_PER_RUN) break;
     try {
       const rows = await apiGet(`/injuries?fixture=${fixtureId}`);
-      if (Array.isArray(rows) && rows.length > 0) {
-        injuryMap.set(fixtureId, rows);
-      }
+      if (Array.isArray(rows) && rows.length > 0) injuryMap.set(fixtureId, rows);
     } catch (err) {
       console.warn(`[Injuries] Skipping fixture ${fixtureId}: ${err.message}`);
     }
@@ -621,21 +602,15 @@ async function enrichWithPredictions(candidates) {
     console.log(`[Injuries] Checked absences for ${injuryMap.size} fixture(s).`);
   }
 
-  // Score every candidate using real API-Football stats
   return candidates.map((c) => {
     const pred = predMap.get(c.fixtureId);
     const injuries = injuryMap.get(c.fixtureId) || [];
     const injuryCount = injuries.length;
-    const keyInjuryNames = injuries
-      .slice(0, 2)
-      .map((i) => i.player?.name)
-      .filter(Boolean);
-
+    const keyInjuryNames = injuries.slice(0, 2).map((i) => i.player?.name).filter(Boolean);
     const cupPenalty = c.isCup ? 8 : 0;
     const injuryPenalty = injuryCount >= 5 ? 8 : injuryCount >= 3 ? 4 : 0;
 
     if (!pred) {
-      // No prediction data available — keep conservative score
       const baseConf = clamp(c.fair_prob_pct - 6 - cupPenalty, 25, 72);
       return {
         ...c,
@@ -650,7 +625,6 @@ async function enrichWithPredictions(candidates) {
 
     const homePct = parsePct(pred.predictions?.percent?.home, 38) / 100;
     const drawPct = parsePct(pred.predictions?.percent?.draw, 28) / 100;
-    const awayPct = parsePct(pred.predictions?.percent?.away, 34) / 100;
 
     const homeTeamData = pred.teams?.home || {};
     const awayTeamData = pred.teams?.away || {};
@@ -665,23 +639,19 @@ async function enrichWithPredictions(candidates) {
       null;
 
     const hGF = parseAvg(
-      homeTeamData.league?.goals?.for?.average?.total ??
-        homeTeamData.last_5?.goals?.for?.average,
+      homeTeamData.league?.goals?.for?.average?.total ?? homeTeamData.last_5?.goals?.for?.average,
       1.4
     );
     const hGA = parseAvg(
-      homeTeamData.league?.goals?.against?.average?.total ??
-        homeTeamData.last_5?.goals?.against?.average,
+      homeTeamData.league?.goals?.against?.average?.total ?? homeTeamData.last_5?.goals?.against?.average,
       1.15
     );
     const aGF = parseAvg(
-      awayTeamData.league?.goals?.for?.average?.total ??
-        awayTeamData.last_5?.goals?.for?.average,
+      awayTeamData.league?.goals?.for?.average?.total ?? awayTeamData.last_5?.goals?.for?.average,
       1.2
     );
     const aGA = parseAvg(
-      awayTeamData.league?.goals?.against?.average?.total ??
-        awayTeamData.last_5?.goals?.against?.average,
+      awayTeamData.league?.goals?.against?.average?.total ?? awayTeamData.last_5?.goals?.against?.average,
       1.35
     );
 
@@ -689,7 +659,6 @@ async function enrichWithPredictions(candidates) {
     const compDefHome = parsePct(pred.comparison?.def?.home, 50) / 100;
     const compFormHome = parsePct(pred.comparison?.form?.home, 50) / 100;
 
-    // H2H analysis
     const h2hRows = Array.isArray(pred.h2h) ? pred.h2h.slice(0, 6) : [];
     let h2hH = 0, h2hD = 0, h2hA = 0, h2hBtts = 0, h2hO15 = 0;
     for (const m of h2hRows) {
@@ -707,7 +676,6 @@ async function enrichWithPredictions(candidates) {
         ? `Last ${h2hRows.length} H2H: ${h2hH}W-${h2hD}D-${h2hA}L (O1.5: ${h2hO15}/${h2hRows.length}, BTTS: ${h2hBtts}/${h2hRows.length}).`
         : 'Limited recent H2H history.';
 
-    // Market-specific statistical probability model
     const lambdaHome = clamp((hGF + aGA) / 2, 0.35, 3.6);
     const lambdaAway = clamp((aGF + hGA) / 2, 0.25, 3.2);
     const lambdaTotal = lambdaHome + lambdaAway;
@@ -721,11 +689,11 @@ async function enrichWithPredictions(candidates) {
 
     if (c.pick === '1X') {
       const base = homePct + drawPct;
-      const compAdj = ((compDefHome + compFormHome - 1) * 0.05) + formSwing * 0.5;
+      const compAdj = (compDefHome + compFormHome - 1) * 0.05 + formSwing * 0.5;
       modelProb = clamp(base * 0.68 + (c.fair_prob_pct / 100) * 0.32 + compAdj, 0.45, 0.94);
       marketReason = `1X model ${(modelProb * 100).toFixed(0)}% (H ${Math.round(homePct * 100)}% / D ${Math.round(drawPct * 100)}%, avg ${hGF.toFixed(1)}–${hGA.toFixed(1)} goals).`;
     } else if (c.pick === 'Home') {
-      const compAdj = ((compAttHome + compDefHome - 1) * 0.06) + formSwing * 0.7;
+      const compAdj = (compAttHome + compDefHome - 1) * 0.06 + formSwing * 0.7;
       modelProb = clamp(homePct * 0.62 + (c.fair_prob_pct / 100) * 0.38 + compAdj, 0.35, 0.9);
       marketReason = `Home win model ${(modelProb * 100).toFixed(0)}% (${Math.round(compAttHome * 100)}% att rating, ${c.homeTeam} ${hGF.toFixed(1)} GF/g).`;
     } else if (c.pick === 'O1.5') {
@@ -734,9 +702,7 @@ async function enrichWithPredictions(candidates) {
       modelProb = clamp(poissonO15 * 0.65 + (c.fair_prob_pct / 100) * 0.35 + h2hBoost, 0.45, 0.95);
       marketReason = `Expected ${lambdaTotal.toFixed(2)} goals (Poisson O1.5 ${(poissonO15 * 100).toFixed(0)}%, avg ${hGF.toFixed(1)}/${aGF.toFixed(1)} scored).`;
     } else if (c.pick === 'BTTS') {
-      const pH = 1 - Math.exp(-lambdaHome);
-      const pA = 1 - Math.exp(-lambdaAway);
-      const poissonBtts = pH * pA;
+      const poissonBtts = (1 - Math.exp(-lambdaHome)) * (1 - Math.exp(-lambdaAway));
       const h2hBoost = h2hRows.length >= 3 ? (h2hBtts / h2hRows.length - 0.5) * 0.08 : 0;
       modelProb = clamp(poissonBtts * 0.62 + (c.fair_prob_pct / 100) * 0.38 + h2hBoost, 0.28, 0.85);
       marketReason = `Both-score Poisson ${(poissonBtts * 100).toFixed(0)}% (xG proxy ${lambdaHome.toFixed(2)} vs ${lambdaAway.toFixed(2)}).`;
@@ -753,9 +719,7 @@ async function enrichWithPredictions(candidates) {
     const risks = [];
     if (c.isCup) risks.push('Domestic cup rotation risk');
     if (injuryCount > 0) {
-      risks.push(
-        `${injuryCount} listed absence(s)${keyInjuryNames.length ? ` (${keyInjuryNames.join(', ')})` : ''}`
-      );
+      risks.push(`${injuryCount} listed absence(s)${keyInjuryNames.length ? ` (${keyInjuryNames.join(', ')})` : ''}`);
     }
     if (edgePct < -1) risks.push(`Tight pricing (${edgePct.toFixed(1)}% vs fair)`);
     if (c.outlier_filtered) risks.push('Outlier bookmaker price capped to consensus');
@@ -785,17 +749,12 @@ async function enrichWithPredictions(candidates) {
 }
 
 // ---------------------------------------------------------------------------
-// 4. STRICT-BALANCED LANE SELECTION & WEEKLY ROLLOUT
+// 4. QUALIFIED & UNQUALIFIED FALLBACK SELECTION
 // ---------------------------------------------------------------------------
 function pickBestCombo(candidates, opts) {
   const {
-    minOdds,
-    maxOdds,
-    allowedPicks,
-    minLegConfidence,
-    minAvgEdge,
-    maxSingleHomeOdd,
-    excludeFixtures = new Set(),
+    minOdds, maxOdds, allowedPicks, minLegConfidence, minAvgEdge,
+    maxSingleHomeOdd, excludeFixtures = new Set(), requirePredictionsFallback = true,
   } = opts;
 
   const targetMid = (minOdds + maxOdds) / 2;
@@ -804,15 +763,13 @@ function pickBestCombo(candidates, opts) {
     if (allowedPicks && !allowedPicks.has(c.pick)) return false;
     if (maxSingleHomeOdd && c.pick === 'Home' && c.odds > maxSingleHomeOdd) return false;
     if (c.confidence_pct < minLegConfidence) return false;
-    // Fallback discipline if predictions weren't returned: require >= 2 bookmakers
-    if (!c.has_prediction && c.bookmakers_count < 2) return false;
+    if (requirePredictionsFallback && !c.has_prediction && c.bookmakers_count < 2) return false;
     return true;
   });
 
   let best = null;
   let bestRank = -Infinity;
 
-  // Evaluate single legs
   for (const leg of usable) {
     if (leg.odds >= minOdds && leg.odds <= maxOdds) {
       if (leg.edge_pct < minAvgEdge) continue;
@@ -825,7 +782,6 @@ function pickBestCombo(candidates, opts) {
     }
   }
 
-  // Evaluate 2-leg combos across distinct fixtures
   const capped = [...usable].sort((a, b) => b.score - a.score).slice(0, 40);
   for (let i = 0; i < capped.length; i++) {
     for (let j = i + 1; j < capped.length; j++) {
@@ -850,18 +806,96 @@ function pickBestCombo(candidates, opts) {
   return best;
 }
 
-function buildSlipObject(dateStr, lane, legs, isBonus = false) {
+function diagnoseFailedRules(legs, rule) {
+  const reasons = [];
+  if (!legs || legs.length === 0) return reasons;
+  const combined = legs.reduce((acc, l) => acc * l.odds, 1);
+  if (combined < rule.minOdds || combined > rule.maxOdds) {
+    reasons.push(`Odds ${combined.toFixed(2)} outside ${rule.minOdds.toFixed(2)}–${rule.maxOdds.toFixed(2)} target`);
+  }
+  const minConf = Math.min(...legs.map((l) => l.confidence_pct));
+  if (minConf < rule.minLegConfidence) {
+    reasons.push(`Confidence ${minConf}% < ${rule.minLegConfidence}% minimum`);
+  }
+  const avgEdge = legs.reduce((s, l) => s + l.edge_pct, 0) / legs.length;
+  if (avgEdge < rule.minAvgEdge) {
+    reasons.push(`Edge ${avgEdge >= 0 ? '+' : ''}${avgEdge.toFixed(1)}% below ${rule.minAvgEdge}% floor`);
+  }
+  if (legs.some((l) => !rule.allowedPicks.has(l.pick))) {
+    reasons.push('Higher-variance market outside Safe rules');
+  }
+  if (legs.some((l) => !l.has_prediction && l.bookmakers_count < 2)) {
+    reasons.push('Single bookmaker / no prediction feed');
+  }
+  if (legs.some((l) => l.isCup)) {
+    reasons.push('Domestic cup rotation risk');
+  }
+  if (reasons.length === 0) {
+    reasons.push('Did not clear combined strict threshold');
+  }
+  return reasons;
+}
+
+function pickUnqualifiedFallback(candidates, rule, excludeFixtures = new Set()) {
+  if (candidates.length === 0) return null;
+
+  // 1. Try closest-quality combo strictly inside target range with relaxed conf/edge
+  let legs = pickBestCombo(candidates, {
+    minOdds: rule.minOdds,
+    maxOdds: rule.maxOdds,
+    allowedPicks: null,
+    minLegConfidence: 0,
+    minAvgEdge: -100,
+    excludeFixtures,
+    requirePredictionsFallback: false,
+  });
+
+  // 2. Widen odds slightly if nothing landed inside exact range
+  if (!legs) {
+    legs = pickBestCombo(candidates, {
+      minOdds: Math.max(1.08, rule.minOdds - 0.25),
+      maxOdds: rule.maxOdds + 0.35,
+      allowedPicks: null,
+      minLegConfidence: 0,
+      minAvgEdge: -100,
+      excludeFixtures,
+      requirePredictionsFallback: false,
+    });
+  }
+
+  // 3. Last resort on ultra-quiet days: single highest-scoring available leg
+  if (!legs) {
+    const remaining = candidates
+      .filter((c) => !excludeFixtures.has(c.fixtureId))
+      .sort((a, b) => b.score - a.score);
+    if (remaining[0]) legs = [remaining[0]];
+  }
+
+  return legs;
+}
+
+function buildSlipObject(dateStr, lane, legs, opts = {}) {
   if (!legs || legs.length === 0) return null;
-  const cleanLeg = ({ fixtureId: _f, leagueId: _l, isCup: _c, score: _s, has_prediction: _hp, ...rest }) => rest;
+  const { isBonus = false, qualified = true, failedRules = [] } = opts;
+  const cleanLeg = ({ fixtureId: _f, leagueId: _l, isCup: _c, score: _s, has_prediction: _hp, ...rest }) => ({
+    ...rest,
+    match_status: 'NS',
+    elapsed: null,
+    live_score: null,
+    live_outcome: 'pending',
+  });
   const combinedOdds = round2(legs.reduce((acc, l) => acc * l.odds, 1));
   const avgConfidence = Math.round(legs.reduce((acc, l) => acc + l.confidence_pct, 0) / legs.length);
   const avgEdge = round1(legs.reduce((acc, l) => acc + l.edge_pct, 0) / legs.length);
 
+  const idSuffix = !qualified ? '-unq' : isBonus ? '-bonus' : '';
   return {
-    id: isBonus ? `${dateStr}-${lane}-bonus` : `${dateStr}-${lane}`,
+    id: `${dateStr}-${lane}${idSuffix}`,
     date: dateStr,
     lane,
     is_bonus: isBonus,
+    qualified,
+    failed_rules: failedRules,
     status: 'Pending',
     combined_odds: combinedOdds,
     avg_confidence_pct: avgConfidence,
@@ -870,8 +904,13 @@ function buildSlipObject(dateStr, lane, legs, isBonus = false) {
   };
 }
 
+function rawToFixtureIds(candidates, slip) {
+  const map = new Map(candidates.map((c) => [c.id, c.fixtureId]));
+  return slip.legs.map((l) => map.get(l.id)).filter(Boolean);
+}
+
 // ---------------------------------------------------------------------------
-// 5. OPTIONAL GEMINI SECOND-OPINION REVIEW (Interactions API REST)
+// 5. OPTIONAL GEMINI SECOND-OPINION REVIEW
 // ---------------------------------------------------------------------------
 async function runGeminiReview(slipsToReview) {
   if (!GEMINI_API_KEY || slipsToReview.length === 0) {
@@ -889,7 +928,8 @@ async function runGeminiReview(slipsToReview) {
             `${l.match} (${l.league}) | ${l.market} @ ${l.odds.toFixed(2)} | Conf ${l.confidence_pct}% | Edge ${l.edge_pct >= 0 ? '+' : ''}${l.edge_pct.toFixed(1)}% | Books ${l.bookmakers_count} | ${l.reason} | Risk: ${l.key_risk}`
         )
         .join(' ; ');
-      return `Slot "${s.id}" (${s.lane === 'safe' ? 'Safe Anchor' : 'Daily 2.00'}${s.is_bonus ? ' BONUS CARRYOVER' : ''}, combined ${s.combined_odds.toFixed(2)}): ${legsText}`;
+      const tag = !s.qualified ? 'NOT QUALIFIED FALLBACK' : s.is_bonus ? 'BONUS CARRYOVER' : 'QUALIFIED';
+      return `Slot "${s.id}" (${s.lane === 'safe' ? 'Safe Anchor' : 'Daily 2.00'} [${tag}], combined ${s.combined_odds.toFixed(2)}): ${legsText}`;
     })
     .join('\n');
 
@@ -946,13 +986,9 @@ async function runGeminiReview(slipsToReview) {
     if (!outputText && Array.isArray(data.steps)) {
       const trailing = [...data.steps].reverse().find((st) => st.type === 'model_output');
       if (trailing && Array.isArray(trailing.content)) {
-        outputText = trailing.content
-          .filter((b) => b.type === 'text')
-          .map((b) => b.text)
-          .join('');
+        outputText = trailing.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
       }
     }
-
     if (!outputText) return new Map();
     const parsed = JSON.parse(outputText.trim());
     const map = new Map();
@@ -970,7 +1006,7 @@ async function runGeminiReview(slipsToReview) {
 }
 
 // ---------------------------------------------------------------------------
-// 6. SETTLEMENT, FLAT-UNIT ROI & MARKET STATS
+// 6. EVALUATION, LIVE TRACKING & SETTLEMENT
 // ---------------------------------------------------------------------------
 function inferMarketCategory(market) {
   const m = String(market || '').toLowerCase();
@@ -980,30 +1016,45 @@ function inferMarketCategory(market) {
   return 'Match Winner';
 }
 
-function evaluateLegResult(leg, fixture) {
-  const short = fixture?.fixture?.status?.short;
-  if (short === 'PST' || short === 'CANC' || short === 'ABD' || short === 'AWD') {
-    return { status: 'Void', score: short };
-  }
-  if (short !== 'FT' && short !== 'AET' && short !== 'PEN') {
-    return { status: 'Pending', score: '' };
-  }
+function evaluateLiveLegOutcome(leg, fixture) {
+  const short = fixture?.fixture?.status?.short || 'NS';
+  const elapsed = fixture?.fixture?.status?.elapsed ?? null;
 
+  if (VOID_STATUSES.has(short)) {
+    return { status: 'Void', liveOutcome: 'void', score: short, matchStatus: short, elapsed };
+  }
+  const hasScore = fixture?.goals?.home !== null && fixture?.goals?.home !== undefined;
   const hg = Number(fixture?.goals?.home ?? 0);
   const ag = Number(fixture?.goals?.away ?? 0);
-  const score = `${hg}-${ag}`;
+  const score = hasScore && (IN_PLAY_STATUSES.has(short) || FINISHED_STATUSES.has(short)) ? `${hg}-${ag}` : null;
+
+  if (!IN_PLAY_STATUSES.has(short) && !FINISHED_STATUSES.has(short)) {
+    return { status: 'Pending', liveOutcome: 'pending', score, matchStatus: short, elapsed };
+  }
+
   const market = String(leg.market || '').toLowerCase();
+  const isFinal = FINISHED_STATUSES.has(short);
 
-  let won = false;
-  if (market.includes('1x')) won = hg >= ag;
-  else if (market.includes('x2')) won = ag >= hg;
-  else if (market.includes('over 1.5')) won = hg + ag >= 2;
-  else if (market.includes('over 2.5')) won = hg + ag >= 3;
-  else if (market.includes('btts')) won = hg > 0 && ag > 0;
-  else if (market.includes('home win') || leg.pick === 'Home') won = hg > ag;
-  else return { status: 'Void', score };
+  let hit = false;
+  let irreversible = false;
+  if (market.includes('1x')) hit = hg >= ag;
+  else if (market.includes('x2')) hit = ag >= hg;
+  else if (market.includes('over 1.5')) { hit = hg + ag >= 2; irreversible = hit; }
+  else if (market.includes('over 2.5')) { hit = hg + ag >= 3; irreversible = hit; }
+  else if (market.includes('btts')) { hit = hg > 0 && ag > 0; irreversible = hit; }
+  else if (market.includes('home win') || leg.pick === 'Home') hit = hg > ag;
+  else return { status: isFinal ? 'Void' : 'Pending', liveOutcome: isFinal ? 'void' : 'pending', score, matchStatus: short, elapsed };
 
-  return { status: won ? 'Won' : 'Lost', score };
+  if (isFinal) {
+    return { status: hit ? 'Won' : 'Lost', liveOutcome: hit ? 'won' : 'lost', score, matchStatus: short, elapsed };
+  }
+  return {
+    status: 'Pending',
+    liveOutcome: irreversible ? 'won' : hit ? 'winning' : 'losing',
+    score,
+    matchStatus: short,
+    elapsed,
+  };
 }
 
 function calcRoiMetrics(items) {
@@ -1025,14 +1076,12 @@ function calcRoiMetrics(items) {
     wonItems.length > 0
       ? round2(wonItems.reduce((s, h) => s + (Number(h.odds) || 0), 0) / wonItems.length)
       : 0;
-
   return { won, lost, void: voided, units_staked, profit_units, roi_pct, hit_rate_pct, avg_odds_landed };
 }
 
 function recalcLaneStats(history, lane, standbyDaysCount = 0) {
   const items = history.filter((h) => h.lane === lane);
   const metrics = calcRoiMetrics(items);
-
   const chrono = [...items]
     .filter((h) => h.result === 'Won' || h.result === 'Lost')
     .sort((a, b) => a.date.localeCompare(b.date));
@@ -1043,9 +1092,7 @@ function recalcLaneStats(history, lane, standbyDaysCount = 0) {
     if (h.result === 'Won') {
       running += 1;
       if (running > best_streak) best_streak = running;
-    } else {
-      running = 0;
-    }
+    } else running = 0;
   }
 
   let current_streak = 0;
@@ -1054,120 +1101,231 @@ function recalcLaneStats(history, lane, standbyDaysCount = 0) {
     else break;
   }
 
-  return {
-    ...metrics,
-    current_streak,
-    best_streak,
-    standby_days: standbyDaysCount,
-  };
+  return { ...metrics, current_streak, best_streak, standby_days: standbyDaysCount };
 }
 
 function recalcMarketStats(history) {
   const categories = ['Double Chance', 'Over 1.5 Goals', 'BTTS', 'Match Winner'];
   const out = {};
   for (const cat of categories) {
-    const items = history.filter(
-      (h) => (h.market_category || inferMarketCategory(h.market)) === cat
-    );
+    const items = history.filter((h) => (h.market_category || inferMarketCategory(h.market)) === cat);
     out[cat] = calcRoiMetrics(items);
   }
   return out;
 }
 
-async function runSettle(state) {
-  const settledMessages = [];
-  const meta = state.meta || {
-    last_morning_sent_date: '',
-    last_settled_ids: [],
-    standby_dates: { safe: [], daily2: [] },
-  };
-  const settledSet = new Set(meta.last_settled_ids || []);
+function gatherAllPendingSlips(state) {
+  const qualified = [];
+  const unqualified = [];
 
-  // Collect all pending slips (primary + carryover bonus slips)
-  const pendingTargets = [];
   for (const lane of ['safe', 'daily2']) {
     const s = state.active_slips?.[lane];
-    if (s && s.status === 'Pending' && Array.isArray(s.legs)) {
-      pendingTargets.push({ slip: s, lane, histId: `slip-${s.date}-${lane}` });
+    if (s && s.status === 'Pending' && Array.isArray(s.legs) && s.legs.length > 0) {
+      qualified.push({ slip: s, lane, histId: `slip-${s.date}-${lane}` });
     }
   }
   if (Array.isArray(state.extra_slips)) {
     state.extra_slips.forEach((s, idx) => {
-      if (s && s.status === 'Pending' && Array.isArray(s.legs)) {
+      if (s && s.status === 'Pending' && Array.isArray(s.legs) && s.legs.length > 0) {
         const lane = s.lane === 'daily2' ? 'daily2' : 'safe';
-        pendingTargets.push({
-          slip: s,
-          lane,
-          histId: s.id || `slip-${s.date}-${lane}-b${idx}`,
-        });
+        qualified.push({ slip: s, lane, histId: s.id || `slip-${s.date}-${lane}-b${idx}` });
       }
     });
   }
+  for (const lane of ['safe', 'daily2']) {
+    const s = state.unqualified_slips?.[lane];
+    if (s && s.status === 'Pending' && Array.isArray(s.legs) && s.legs.length > 0) {
+      unqualified.push({ slip: s, lane, histId: s.id || `slip-${s.date}-${lane}-unq` });
+    }
+  }
+  return { qualified, unqualified };
+}
 
-  // Batch all fixture IDs into a single /fixtures?ids=... call to save API quota
+async function runLiveAndSettle(state, options = { sendLiveAlerts: true }) {
+  const meta = state.meta || {
+    last_morning_sent_date: '',
+    last_settled_ids: [],
+    last_unqualified_settled_ids: [],
+    standby_dates: { safe: [], daily2: [] },
+    live_alerts_sent: {},
+  };
+  if (!meta.live_alerts_sent) meta.live_alerts_sent = {};
+  if (!meta.last_unqualified_settled_ids) meta.last_unqualified_settled_ids = [];
+
+  const { qualified, unqualified } = gatherAllPendingSlips(state);
+  const allTargets = [...qualified, ...unqualified];
+
+  if (allTargets.length === 0) {
+    console.log('[Live/Settle] No pending slips to check (0 API calls).');
+    return;
+  }
+
+  // In live mode, skip API call if no leg has reached kickoff yet
+  if (options.sendLiveAlerts) {
+    const nowMs = Date.now();
+    const anyStartedOrClose = allTargets.some((t) =>
+      t.slip.legs.some((l) => {
+        const ko = new Date(l.kickoff_utc).getTime();
+        return Number.isFinite(ko) && nowMs >= ko - 5 * 60 * 1000;
+      })
+    );
+    if (!anyStartedOrClose) {
+      console.log('[Live] No active matches have kicked off yet (0 API calls).');
+      return;
+    }
+  }
+
   const allFixtureIds = [
     ...new Set(
-      pendingTargets.flatMap((t) =>
-        t.slip.legs
-          .map((l) => String(l.id || '').match(/^api-(\d+)-/)?.[1])
-          .filter(Boolean)
+      allTargets.flatMap((t) =>
+        t.slip.legs.map((l) => String(l.id || '').match(/^api-(\d+)-/)?.[1]).filter(Boolean)
       )
     ),
   ];
 
-  let byId = new Map();
-  if (allFixtureIds.length > 0) {
-    const fixtures = await apiGet(`/fixtures?ids=${allFixtureIds.slice(0, 20).join('-')}`);
-    byId = new Map(fixtures.map((f) => [String(f.fixture?.id), f]));
+  if (allFixtureIds.length === 0) {
+    console.log('[Live/Settle] No API fixture IDs found on pending legs.');
+    return;
   }
 
-  for (const { slip, lane, histId } of pendingTargets) {
-    const legResults = slip.legs.map((leg) => {
-      const fxId = String(leg.id || '').match(/^api-(\d+)-/)?.[1];
-      const fx = fxId ? byId.get(fxId) : null;
-      return evaluateLegResult(leg, fx);
-    });
+  const fixtures = await apiGet(`/fixtures?ids=${allFixtureIds.slice(0, 20).join('-')}`);
+  const byId = new Map(fixtures.map((f) => [String(f.fixture?.id), f]));
 
-    if (legResults.some((r) => r.status === 'Pending')) continue;
+  const liveNotifications = [];
+  const seenFixturesForAlerts = new Set();
+  const settledQualifiedMessages = [];
+  const settledUnqualifiedMessages = [];
+  const settledSet = new Set(meta.last_settled_ids || []);
+  const settledUnqSet = new Set(meta.last_unqualified_settled_ids || []);
 
-    const hasLoss = legResults.some((r) => r.status === 'Lost');
-    const allVoid = legResults.every((r) => r.status === 'Void');
-    const finalStatus = hasLoss ? 'Lost' : allVoid ? 'Void' : 'Won';
-    const scoreStr = legResults.map((r) => r.score || '—').join(' · ');
-    const oddsNum = Number(slip.combined_odds) || 1;
-    const profitUnits =
-      finalStatus === 'Won' ? round2(oddsNum - 1) : finalStatus === 'Lost' ? -1 : 0;
+  const processGroup = (targets, isQualifiedGroup) => {
+    for (const { slip, lane, histId } of targets) {
+      const legResults = slip.legs.map((leg) => {
+        const fxId = String(leg.id || '').match(/^api-(\d+)-/)?.[1];
+        const fx = fxId ? byId.get(fxId) : null;
+        if (!fx) {
+          return {
+            status: 'Pending',
+            liveOutcome: leg.live_outcome || 'pending',
+            score: leg.live_score || null,
+            matchStatus: leg.match_status || 'NS',
+            elapsed: leg.elapsed ?? null,
+          };
+        }
+        const ev = evaluateLiveLegOutcome(leg, fx);
 
-    slip.status = finalStatus;
+        // Update live fields directly on leg object inside state
+        leg.match_status = ev.matchStatus;
+        leg.elapsed = ev.elapsed;
+        leg.live_score = ev.score;
+        leg.live_outcome = ev.liveOutcome;
 
-    if (!settledSet.has(histId)) {
-      state.history = state.history.filter((h) => h.id !== histId);
-      state.history.unshift({
-        id: histId,
-        date: slip.date,
-        lane,
-        is_bonus: Boolean(slip.is_bonus),
-        match: slip.legs.map((l) => `${l.match} (${l.pick || l.market})`).join(' + '),
-        league: slip.legs[0]?.league || 'Men’s Football',
-        market: slip.legs[0]?.market || 'Combo',
-        market_category:
-          slip.legs[0]?.market_category || inferMarketCategory(slip.legs[0]?.market),
-        odds: oddsNum,
-        score: scoreStr,
-        result: finalStatus,
-        profit_units: profitUnits,
-        reason: slip.legs[0]?.reason || 'Quantitative live scan selection.',
-        notes: `Settled automatically (${scoreStr}, ${profitUnits >= 0 ? '+' : ''}${profitUnits.toFixed(2)}u).`,
+        // Deduplicated live HT & Goal Telegram alerts
+        if (options.sendLiveAlerts && fxId && !seenFixturesForAlerts.has(fxId)) {
+          seenFixturesForAlerts.add(fxId);
+          const prev = meta.live_alerts_sent[fxId] || { score: null, status: null };
+          const statusTag = ev.matchStatus === 'HT' ? 'HT' : `${ev.matchStatus}${ev.elapsed ? ` ${ev.elapsed}'` : ''}`;
+          const laneTag = isQualifiedGroup
+            ? lane === 'safe' ? 'Safe Anchor' : 'Daily 2.00'
+            : `NOT QUALIFIED (${lane === 'safe' ? 'Safe' : 'Daily 2.00'})`;
+
+          if (ev.matchStatus === 'HT' && prev.status !== 'HT') {
+            liveNotifications.push(
+              `⏸ HT · ${leg.match} ${ev.score || '0-0'}\n${laneTag}: ${leg.market} (${ev.liveOutcome})`
+            );
+          } else if (
+            IN_PLAY_STATUSES.has(ev.matchStatus) &&
+            ev.matchStatus !== 'HT' &&
+            ev.score &&
+            prev.score &&
+            prev.score !== ev.score
+          ) {
+            liveNotifications.push(
+              `⚽ GOAL (${statusTag}) · ${leg.match} ${ev.score}\n${laneTag}: ${leg.market} (${ev.liveOutcome})`
+            );
+          }
+
+          if (ev.score || ev.matchStatus) {
+            meta.live_alerts_sent[fxId] = {
+              score: ev.score || prev.score,
+              status: ev.matchStatus,
+            };
+          }
+        }
+
+        return ev;
       });
-      settledSet.add(histId);
 
-      const emoji = finalStatus === 'Won' ? '✅' : finalStatus === 'Lost' ? '❌' : '⚪';
-      const label = `${lane === 'safe' ? 'Safe Anchor' : 'Daily 2.00'}${slip.is_bonus ? ' [Carryover]' : ''}`;
-      settledMessages.push(
-        `${emoji} PitchSlip Result · ${label} (${slip.date})\nStatus: ${finalStatus} @ ${oddsNum.toFixed(2)} (${profitUnits >= 0 ? '+' : ''}${profitUnits.toFixed(2)}u)\nScores: ${scoreStr}`
-      );
+      if (legResults.some((r) => r.status === 'Pending')) continue;
+
+      const hasLoss = legResults.some((r) => r.status === 'Lost');
+      const allVoid = legResults.every((r) => r.status === 'Void');
+      const finalStatus = hasLoss ? 'Lost' : allVoid ? 'Void' : 'Won';
+      const scoreStr = legResults.map((r) => r.score || '—').join(' · ');
+      const oddsNum = Number(slip.combined_odds) || 1;
+      const profitUnits =
+        finalStatus === 'Won' ? round2(oddsNum - 1) : finalStatus === 'Lost' ? -1 : 0;
+
+      slip.status = finalStatus;
+
+      if (isQualifiedGroup) {
+        if (!settledSet.has(histId)) {
+          state.history = state.history.filter((h) => h.id !== histId);
+          state.history.unshift({
+            id: histId,
+            date: slip.date,
+            lane,
+            is_bonus: Boolean(slip.is_bonus),
+            match: slip.legs.map((l) => `${l.match} (${l.pick || l.market})`).join(' + '),
+            league: slip.legs[0]?.league || 'Men’s Football',
+            market: slip.legs[0]?.market || 'Combo',
+            market_category:
+              slip.legs[0]?.market_category || inferMarketCategory(slip.legs[0]?.market),
+            odds: oddsNum,
+            score: scoreStr,
+            result: finalStatus,
+            profit_units: profitUnits,
+            reason: slip.legs[0]?.reason || 'Quantitative live scan selection.',
+            notes: `Settled automatically (${scoreStr}, ${profitUnits >= 0 ? '+' : ''}${profitUnits.toFixed(2)}u).`,
+          });
+          settledSet.add(histId);
+
+          const emoji = finalStatus === 'Won' ? '✅' : finalStatus === 'Lost' ? '❌' : '⚪';
+          const label = `${lane === 'safe' ? 'Safe Anchor' : 'Daily 2.00'}${slip.is_bonus ? ' [Carryover]' : ''}`;
+          settledQualifiedMessages.push(
+            `${emoji} PitchSlip Result · ${label} (${slip.date})\nStatus: ${finalStatus} @ ${oddsNum.toFixed(2)} (${profitUnits >= 0 ? '+' : ''}${profitUnits.toFixed(2)}u)\nScores: ${scoreStr}`
+          );
+        }
+      } else {
+        if (!settledUnqSet.has(histId)) {
+          state.unqualified_history = state.unqualified_history.filter((h) => h.id !== histId);
+          state.unqualified_history.unshift({
+            id: histId,
+            date: slip.date,
+            lane,
+            match: slip.legs.map((l) => `${l.match} (${l.pick || l.market})`).join(' + '),
+            league: slip.legs[0]?.league || 'Men’s Football',
+            market: slip.legs[0]?.market || 'Fallback',
+            odds: oddsNum,
+            score: scoreStr,
+            result: finalStatus,
+            profit_units: profitUnits,
+            failed_rules: slip.failed_rules || [],
+          });
+          settledUnqSet.add(histId);
+
+          const emoji = finalStatus === 'Won' ? '⚠️✅' : finalStatus === 'Lost' ? '⚠️❌' : '⚪';
+          const label = `NOT QUALIFIED · ${lane === 'safe' ? 'Safe' : 'Daily 2.00'}`;
+          settledUnqualifiedMessages.push(
+            `${emoji} Paper-Track Result · ${label} (${slip.date})\nStatus: ${finalStatus} @ ${oddsNum.toFixed(2)} (${profitUnits >= 0 ? '+' : ''}${profitUnits.toFixed(2)}u)\nScores: ${scoreStr}`
+          );
+        }
+      }
     }
-  }
+  };
+
+  processGroup(qualified, true);
+  processGroup(unqualified, false);
 
   const standbySafeCount = (meta.standby_dates?.safe || []).length;
   const standbyDaily2Count = (meta.standby_dates?.daily2 || []).length;
@@ -1176,40 +1334,58 @@ async function runSettle(state) {
     safe: recalcLaneStats(state.history, 'safe', standbySafeCount),
     daily2: recalcLaneStats(state.history, 'daily2', standbyDaily2Count),
   };
+  state.unqualified_stats = {
+    safe: recalcLaneStats(state.unqualified_history, 'safe', 0),
+    daily2: recalcLaneStats(state.unqualified_history, 'daily2', 0),
+  };
   state.market_stats = recalcMarketStats(state.history);
+
+  // Trim live_alerts_sent map to last 80 fixtures
+  const alertEntries = Object.entries(meta.live_alerts_sent);
+  if (alertEntries.length > 80) {
+    meta.live_alerts_sent = Object.fromEntries(alertEntries.slice(-80));
+  }
+
   state.meta = {
     ...meta,
     last_settled_ids: [...settledSet].slice(-120),
+    last_unqualified_settled_ids: [...settledUnqSet].slice(-120),
   };
 
-  if (settledMessages.length > 0) {
+  if (liveNotifications.length > 0) {
+    await sendTelegram(liveNotifications.join('\n\n'));
+  }
+
+  if (settledQualifiedMessages.length > 0 || settledUnqualifiedMessages.length > 0) {
+    const parts = [...settledQualifiedMessages, ...settledUnqualifiedMessages];
     const safeRoi = state.stats.safe;
     const d2Roi = state.stats.daily2;
-    const footer = `\n\nRunning ROI (1u flat):\n• Safe Anchor: ${safeRoi.profit_units >= 0 ? '+' : ''}${safeRoi.profit_units.toFixed(2)}u (${safeRoi.roi_pct}% ROI)\n• Daily 2.00: ${d2Roi.profit_units >= 0 ? '+' : ''}${d2Roi.profit_units.toFixed(2)}u (${d2Roi.roi_pct}% ROI)`;
-    await sendTelegram(settledMessages.join('\n\n') + footer);
-  } else {
-    console.log('[Settle] No newly completed slips to settle.');
+    const footer = `\n\nOfficial ROI (1u flat, qualified only):\n• Safe Anchor: ${safeRoi.profit_units >= 0 ? '+' : ''}${safeRoi.profit_units.toFixed(2)}u (${safeRoi.roi_pct}% ROI)\n• Daily 2.00: ${d2Roi.profit_units >= 0 ? '+' : ''}${d2Roi.profit_units.toFixed(2)}u (${d2Roi.roi_pct}% ROI)`;
+    await sendTelegram(parts.join('\n\n') + footer);
+  } else if (liveNotifications.length === 0) {
+    console.log('[Live/Settle] Updated match status; no new HT/Goal/FT alerts.');
   }
 }
 
-function formatSlipTelegram(dateStr, laneTitle, slip) {
+function formatSlipTelegram(dateStr, laneTitle, slip, isUnqualified = false) {
   if (!slip || !slip.legs || slip.legs.length === 0) {
-    return `⚽ PitchSlip · ${laneTitle} (${dateStr})\nStandby — no qualified picks met discipline criteria.`;
+    return `⚽ PitchSlip · ${laneTitle} (${dateStr})\nNo qualified picks met discipline criteria.`;
   }
+  const header = isUnqualified
+    ? `⚠️ PitchSlip · NOT QUALIFIED (${laneTitle} · ${dateStr})\nHIGH RISK — Paper-track only (excluded from official stats)`
+    : `⚽ PitchSlip · ${laneTitle} (${dateStr})`;
   const lines = slip.legs.map((l, i) => {
     const edgeStr = `${l.edge_pct >= 0 ? '+' : ''}${Number(l.edge_pct || 0).toFixed(1)}%`;
     return `${i + 1}. [${l.league}] ${l.match}\n   ${l.market} @ ${Number(l.odds).toFixed(2)} (${l.bookmakers_count || 1} books)\n   Conf ${l.confidence_pct || '—'}% · Edge ${edgeStr}\n   Why: ${l.reason}`;
   });
+  const failedLine =
+    isUnqualified && Array.isArray(slip.failed_rules) && slip.failed_rules.length > 0
+      ? `\nFailed rule(s): ${slip.failed_rules.join('; ')}`
+      : '';
   const aiLine = slip.ai_verdict
     ? `\nAI Review: ${slip.ai_verdict}${slip.ai_note ? ` — ${slip.ai_note}` : ''}`
     : '';
-  return [
-    `⚽ PitchSlip · ${laneTitle} (${dateStr})`,
-    '',
-    ...lines,
-    '',
-    `Combined Odds: ${Number(slip.combined_odds).toFixed(2)}${aiLine}`,
-  ].join('\n');
+  return [header, '', ...lines, '', `Combined Odds: ${Number(slip.combined_odds).toFixed(2)}${failedLine}${aiLine}`].join('\n');
 }
 
 // ---------------------------------------------------------------------------
@@ -1223,11 +1399,12 @@ async function runMorningScan(state) {
   const meta = state.meta || {
     last_morning_sent_date: '',
     last_settled_ids: [],
+    last_unqualified_settled_ids: [],
     standby_dates: { safe: [], daily2: [] },
+    live_alerts_sent: {},
   };
   if (!meta.standby_dates) meta.standby_dates = { safe: [], daily2: [] };
 
-  // Count how many slips were already logged this ISO week (history excluding today)
   const weekPlacedBeforeToday = { safe: 0, daily2: 0 };
   for (const h of state.history) {
     if (h.date && isoWeekKey(h.date) === wk && h.date !== dateStr) {
@@ -1259,30 +1436,13 @@ async function runMorningScan(state) {
 
   const candidates = await enrichWithPredictions(rawCandidates);
 
-  // Separate lane rules (balanced-strict)
-  const safeRule = {
-    minOdds: 1.3,
-    maxOdds: 1.4,
-    allowedPicks: new Set(['1X', 'O1.5', 'Home']),
-    maxSingleHomeOdd: 1.42,
-    minLegConfidence: 68,
-    minAvgEdge: -2.5,
-  };
-  const daily2Rule = {
-    minOdds: 1.9,
-    maxOdds: 2.15,
-    allowedPicks: new Set(['1X', 'O1.5', 'BTTS', 'Home']),
-    minLegConfidence: 58,
-    minAvgEdge: -1.0,
-  };
-
   const usedFixtures = new Set();
 
   let safeSlip = buildSlipObject(
     dateStr,
     'safe',
-    pickBestCombo(candidates, { ...safeRule, excludeFixtures: usedFixtures }),
-    false
+    pickBestCombo(candidates, { ...SAFE_RULE, excludeFixtures: usedFixtures }),
+    { isBonus: false, qualified: true }
   );
   if (safeSlip) {
     rawToFixtureIds(candidates, safeSlip).forEach((id) => usedFixtures.add(id));
@@ -1291,36 +1451,35 @@ async function runMorningScan(state) {
   let daily2Slip = buildSlipObject(
     dateStr,
     'daily2',
-    pickBestCombo(candidates, { ...daily2Rule, excludeFixtures: usedFixtures }),
-    false
+    pickBestCombo(candidates, { ...DAILY2_RULE, excludeFixtures: usedFixtures }),
+    { isBonus: false, qualified: true }
   );
   if (daily2Slip) {
     rawToFixtureIds(candidates, daily2Slip).forEach((id) => usedFixtures.add(id));
   }
 
-  // Weekly rollout carryover bonus slips on rich qualifying days
+  // Carryover bonus slips (qualified only)
   const extraSlips = [];
   if (safeDeficit >= 1 && weekPlacedBeforeToday.safe + (safeSlip ? 1 : 0) < WEEKLY_TARGETS.safe) {
     for (let i = 0; i < MAX_BONUS_SLIPS_PER_LANE_PER_DAY; i++) {
       const bonusSafe = buildSlipObject(
         dateStr,
         'safe',
-        pickBestCombo(candidates, { ...safeRule, excludeFixtures: usedFixtures }),
-        true
+        pickBestCombo(candidates, { ...SAFE_RULE, excludeFixtures: usedFixtures }),
+        { isBonus: true, qualified: true }
       );
       if (!bonusSafe) break;
       rawToFixtureIds(candidates, bonusSafe).forEach((id) => usedFixtures.add(id));
       extraSlips.push(bonusSafe);
     }
   }
-
   if (daily2Deficit >= 1 && weekPlacedBeforeToday.daily2 + (daily2Slip ? 1 : 0) < WEEKLY_TARGETS.daily2) {
     for (let i = 0; i < MAX_BONUS_SLIPS_PER_LANE_PER_DAY; i++) {
       const bonusDaily2 = buildSlipObject(
         dateStr,
         'daily2',
-        pickBestCombo(candidates, { ...daily2Rule, excludeFixtures: usedFixtures }),
-        true
+        pickBestCombo(candidates, { ...DAILY2_RULE, excludeFixtures: usedFixtures }),
+        { isBonus: true, qualified: true }
       );
       if (!bonusDaily2) break;
       rawToFixtureIds(candidates, bonusDaily2).forEach((id) => usedFixtures.add(id));
@@ -1328,30 +1487,77 @@ async function runMorningScan(state) {
     }
   }
 
-  // Optional Gemini second-opinion review on final shortlisted slips
-  const allTodaySlips = [safeSlip, daily2Slip, ...extraSlips].filter(Boolean);
-  const aiReviews = await runGeminiReview(allTodaySlips);
+  // Optional Gemini review on qualified slips
+  const allQualified = [safeSlip, daily2Slip, ...extraSlips].filter(Boolean);
+  const aiReviews = await runGeminiReview(allQualified);
+  const geminiRejectReasons = new Map();
 
-  const applyReview = (slip) => {
+  const applyQualifiedReview = (slip) => {
     if (!slip) return null;
     const rev = aiReviews.get(slip.id);
     if (!rev) return slip;
     if (rev.verdict === 'REJECT') {
       console.log(`[Gemini] Rejected ${slip.id}: ${rev.summary}`);
+      geminiRejectReasons.set(slip.lane, rev.summary);
       return null;
     }
-    return {
-      ...slip,
-      ai_verdict: rev.verdict,
-      ai_note: rev.summary,
-    };
+    return { ...slip, ai_verdict: rev.verdict, ai_note: rev.summary };
   };
 
-  safeSlip = applyReview(safeSlip);
-  daily2Slip = applyReview(daily2Slip);
-  const approvedExtras = extraSlips.map(applyReview).filter(Boolean);
+  safeSlip = applyQualifiedReview(safeSlip);
+  daily2Slip = applyQualifiedReview(daily2Slip);
+  const approvedExtras = extraSlips.map(applyQualifiedReview).filter(Boolean);
 
-  // Track standby days for discipline reporting
+  const hasAnyQualified = Boolean(safeSlip || daily2Slip || approvedExtras.length > 0);
+
+  // Build NOT QUALIFIED fallback slips ONLY if ZERO qualified slips exist for today
+  let unqSafe = null;
+  let unqDaily2 = null;
+
+  if (!hasAnyQualified && candidates.length > 0) {
+    const unqUsed = new Set();
+    const safeLegs = pickUnqualifiedFallback(candidates, SAFE_RULE, unqUsed);
+    if (safeLegs) {
+      const failed = diagnoseFailedRules(safeLegs, SAFE_RULE);
+      if (geminiRejectReasons.has('safe')) {
+        failed.push(`Gemini rejected: ${geminiRejectReasons.get('safe')}`);
+      }
+      unqSafe = buildSlipObject(dateStr, 'safe', safeLegs, {
+        isBonus: false,
+        qualified: false,
+        failedRules: failed,
+      });
+      rawToFixtureIds(candidates, unqSafe).forEach((id) => unqUsed.add(id));
+    }
+
+    const daily2Legs = pickUnqualifiedFallback(candidates, DAILY2_RULE, unqUsed);
+    if (daily2Legs) {
+      const failed = diagnoseFailedRules(daily2Legs, DAILY2_RULE);
+      if (geminiRejectReasons.has('daily2')) {
+        failed.push(`Gemini rejected: ${geminiRejectReasons.get('daily2')}`);
+      }
+      unqDaily2 = buildSlipObject(dateStr, 'daily2', daily2Legs, {
+        isBonus: false,
+        qualified: false,
+        failedRules: failed,
+      });
+    }
+
+    const unqList = [unqSafe, unqDaily2].filter(Boolean);
+    const unqReviews = await runGeminiReview(unqList);
+    if (unqSafe && unqReviews.has(unqSafe.id)) {
+      const r = unqReviews.get(unqSafe.id);
+      unqSafe.ai_verdict = r.verdict;
+      unqSafe.ai_note = r.summary;
+    }
+    if (unqDaily2 && unqReviews.has(unqDaily2.id)) {
+      const r = unqReviews.get(unqDaily2.id);
+      unqDaily2.ai_verdict = r.verdict;
+      unqDaily2.ai_note = r.summary;
+    }
+  }
+
+  // Track official Standby days (unqualified slips do NOT count as qualified!)
   if (!safeSlip && !meta.standby_dates.safe.includes(dateStr)) {
     meta.standby_dates.safe = [...meta.standby_dates.safe, dateStr].slice(-90);
   }
@@ -1359,11 +1565,11 @@ async function runMorningScan(state) {
     meta.standby_dates.daily2 = [...meta.standby_dates.daily2, dateStr].slice(-90);
   }
 
-  state.active_slips = {
-    safe: safeSlip,
-    daily2: daily2Slip,
-  };
+  state.active_slips = { safe: safeSlip, daily2: daily2Slip };
   state.extra_slips = approvedExtras;
+  state.unqualified_slips = hasAnyQualified
+    ? { safe: null, daily2: null }
+    : { safe: unqSafe, daily2: unqDaily2 };
 
   const safeTodayCount = (safeSlip ? 1 : 0) + approvedExtras.filter((s) => s.lane === 'safe').length;
   const daily2TodayCount = (daily2Slip ? 1 : 0) + approvedExtras.filter((s) => s.lane === 'daily2').length;
@@ -1379,45 +1585,53 @@ async function runMorningScan(state) {
     bonus_slips_today: approvedExtras.length,
   };
 
-  // Update standby counts in stats immediately
   state.stats = {
     safe: recalcLaneStats(state.history, 'safe', meta.standby_dates.safe.length),
     daily2: recalcLaneStats(state.history, 'daily2', meta.standby_dates.daily2.length),
+  };
+  state.unqualified_stats = {
+    safe: recalcLaneStats(state.unqualified_history, 'safe', 0),
+    daily2: recalcLaneStats(state.unqualified_history, 'daily2', 0),
   };
   state.market_stats = recalcMarketStats(state.history);
 
   if (meta.last_morning_sent_date !== dateStr) {
     const rolloutLine = `Weekly Rollout (${wk}): Safe ${state.weekly_rollout.safe_placed}/${WEEKLY_TARGETS.safe} · Daily 2.00 ${state.weekly_rollout.daily2_placed}/${WEEKLY_TARGETS.daily2}${approvedExtras.length > 0 ? ` (+${approvedExtras.length} carryover)` : ''}`;
     let msg;
-    if (safeSlip || daily2Slip || approvedExtras.length > 0) {
-      const blocks = [
-        formatSlipTelegram(dateStr, 'Safe Anchor (1.30–1.40)', safeSlip),
-        formatSlipTelegram(dateStr, 'Daily 2.00 (1.90–2.15)', daily2Slip),
+    if (hasAnyQualified) {
+      msg = [
+        formatSlipTelegram(dateStr, 'Safe Anchor (1.30–1.40)', safeSlip, false),
+        formatSlipTelegram(dateStr, 'Daily 2.00 (1.90–2.15)', daily2Slip, false),
         ...approvedExtras.map((es) =>
           formatSlipTelegram(
             dateStr,
             `${es.lane === 'safe' ? 'Safe Anchor' : 'Daily 2.00'} [Carryover Bonus]`,
-            es
+            es,
+            false
           )
         ),
         rolloutLine,
+      ].join('\n\n————————————\n\n');
+    } else if (unqSafe || unqDaily2) {
+      const blocks = [
+        `⚠️ PitchSlip Daily Alert (${dateStr})\nNo qualified slips cleared today’s confidence & edge thresholds.\nBelow are best-available NOT QUALIFIED fallbacks (High Risk — paper-tracked separately):`,
       ];
+      if (unqSafe) blocks.push(formatSlipTelegram(dateStr, 'Safe Anchor Range', unqSafe, true));
+      if (unqDaily2) blocks.push(formatSlipTelegram(dateStr, 'Daily 2.00 Range', unqDaily2, true));
+      blocks.push(rolloutLine);
       msg = blocks.join('\n\n————————————\n\n');
     } else {
-      console.log('[Scan] Standby — no qualified slips cleared the quality threshold.');
       msg = [
         `⚽ PitchSlip · Daily Update (${dateStr})`,
         '',
-        'Standby — no Men’s picks met the confidence & edge rules today.',
-        `Scanned ${filteredFixtures.length} target fixture(s) (${candidates.length} market option(s)).`,
-        'Missed slot(s) added to this week’s carryover pool for stronger days.',
+        'Standby — no target Men’s fixtures with odds were available today.',
+        `Scanned ${filteredFixtures.length} target fixture(s).`,
+        'Missed slots carried over in this week’s rollout.',
         rolloutLine,
       ].join('\n');
     }
     const sent = await sendTelegram(msg);
-    if (sent) {
-      meta.last_morning_sent_date = dateStr;
-    }
+    if (sent) meta.last_morning_sent_date = dateStr;
   } else {
     console.log('[Scan] Morning update already sent to Telegram today.');
   }
@@ -1425,14 +1639,18 @@ async function runMorningScan(state) {
   state.meta = meta;
 }
 
-function rawToFixtureIds(candidates, slip) {
-  const map = new Map(candidates.map((c) => [c.id, c.fixtureId]));
-  return slip.legs.map((l) => map.get(l.id)).filter(Boolean);
-}
-
 // ---------------------------------------------------------------------------
 // 8. ENTRY POINT
 // ---------------------------------------------------------------------------
+function resolveAutoMode() {
+  const now = new Date();
+  const h = now.getUTCHours();
+  const m = now.getUTCMinutes();
+  if (h >= 6 && h < 9) return 'morning';
+  if ((h === 22 && m >= 20) || h >= 23 || h < 6) return 'settle';
+  return 'live';
+}
+
 async function main() {
   if (!FOOTBALL_API_KEY) {
     console.error('Missing FOOTBALL_API_KEY environment variable.');
@@ -1440,18 +1658,18 @@ async function main() {
   }
 
   const state = loadState();
-  const utcHour = new Date().getUTCHours();
-  const mode =
-    SCAN_MODE === 'auto' ? (utcHour >= 19 || utcHour < 5 ? 'settle' : 'morning') : SCAN_MODE;
+  const mode = SCAN_MODE === 'auto' ? resolveAutoMode() : SCAN_MODE;
 
   console.log(
     `[PitchSlip] Running mode="${mode}" (dryRun=${DRY_RUN}, gemini=${Boolean(GEMINI_API_KEY)})...`
   );
 
-  if (mode === 'settle') {
-    await runSettle(state);
+  if (mode === 'live') {
+    await runLiveAndSettle(state, { sendLiveAlerts: true });
+  } else if (mode === 'settle') {
+    await runLiveAndSettle(state, { sendLiveAlerts: false });
   } else {
-    await runSettle(state);
+    await runLiveAndSettle(state, { sendLiveAlerts: false });
     await runMorningScan(state);
   }
 
