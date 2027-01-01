@@ -477,6 +477,97 @@ async function runSettle(state) {
   }
 }
 
+const MAX_FREE_ODDS_PAGE = 3;
+const LEAGUE_PRIORITY = new Map([
+  [2, 1], // UCL
+  [39, 2], // Premier League
+  [140, 3], // La Liga
+  [135, 4], // Serie A
+  [78, 5], // Bundesliga
+  [61, 6], // Ligue 1
+  [3, 7], // UEL
+  [848, 8], // UECL
+  [88, 9], // Eredivisie
+  [94, 10], // Primeira Liga
+  [179, 11], // Scottish Premiership
+  [301, 12], // UAE Pro League
+]);
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchTargetOdds(dateStr, filteredFixtures) {
+  if (filteredFixtures.length === 0) return [];
+
+  const prioritized = [...filteredFixtures].sort((a, b) => {
+    const pa = LEAGUE_PRIORITY.get(Number(a.league?.id)) ?? 99;
+    const pb = LEAGUE_PRIORITY.get(Number(b.league?.id)) ?? 99;
+    return pa - pb;
+  });
+
+  const allOddsRows = [];
+  let calls = 0;
+
+  if (prioritized.length <= 6) {
+    for (const fx of prioritized) {
+      if (calls > 0) await sleep(700);
+      calls += 1;
+      try {
+        const rows = await apiGet(`/odds?fixture=${fx.fixture.id}`);
+        allOddsRows.push(...rows);
+      } catch (err) {
+        console.warn(`[Scan] Skipping fixture ${fx.fixture.id} odds: ${err.message}`);
+      }
+    }
+    console.log(
+      `[Scan] Checked odds for ${calls} fixture(s) directly → ${allOddsRows.length} odds entries.`
+    );
+    return allOddsRows;
+  }
+
+  // Larger slates: query by league + season to stay within free-plan page <= 3
+  const leagueGroups = new Map();
+  for (const fx of prioritized) {
+    const leagueId = fx.league?.id;
+    const season = fx.league?.season;
+    if (!leagueId || !season) continue;
+    const key = `${leagueId}:${season}`;
+    if (!leagueGroups.has(key)) {
+      leagueGroups.set(key, { leagueId, season });
+    }
+  }
+
+  for (const { leagueId, season } of [...leagueGroups.values()].slice(0, 10)) {
+    if (calls > 0) await sleep(700);
+    calls += 1;
+    try {
+      const first = await apiGetWithPaging(
+        `/odds?date=${dateStr}&league=${leagueId}&season=${season}&page=1`
+      );
+      allOddsRows.push(...first.response);
+      const maxPages = Math.min(first.total, MAX_FREE_ODDS_PAGE);
+      for (let p = 2; p <= maxPages; p++) {
+        await sleep(700);
+        calls += 1;
+        const nextPage = await apiGetWithPaging(
+          `/odds?date=${dateStr}&league=${leagueId}&season=${season}&page=${p}`
+        );
+        allOddsRows.push(...nextPage.response);
+      }
+    } catch (err) {
+      console.warn(
+        `[Scan] Skipping league ${leagueId} (season ${season}) odds: ${err.message}`
+      );
+    }
+  }
+
+  console.log(
+    `[Scan] Checked ${calls} league odds request(s) (max page ${MAX_FREE_ODDS_PAGE}) → ${allOddsRows.length} odds entries.`
+  );
+  return allOddsRows;
+}
+
 async function runMorningScan(state) {
   const dateStr = todayUtcIso();
   const meta = state.meta || { last_morning_sent_date: '', last_settled_ids: [] };
@@ -495,17 +586,9 @@ async function runMorningScan(state) {
   const fixtureMap = new Map(filteredFixtures.map((fx) => [fx.fixture?.id, fx]));
   console.log(`[Scan] Found ${filteredFixtures.length} target Men's fixtures for ${dateStr}.`);
 
-  const firstOdds = await apiGetWithPaging(`/odds?date=${dateStr}&page=1`);
-  const allOddsRows = [...firstOdds.response];
-  const maxPages = Math.min(firstOdds.total, 6);
-  for (let p = 2; p <= maxPages; p++) {
-    const nextPage = await apiGetWithPaging(`/odds?date=${dateStr}&page=${p}`);
-    allOddsRows.push(...nextPage.response);
-  }
+  const allOddsRows = await fetchTargetOdds(dateStr, filteredFixtures);
   const candidates = extractCandidates(allOddsRows, fixtureMap);
-  console.log(
-    `[Scan] Checked ${maxPages}/${firstOdds.total} odds pages → ${candidates.length} qualified market options.`
-  );
+  console.log(`[Scan] Qualified market options: ${candidates.length}.`);
 
   const safeLegs = pickCombo(candidates, 1.3, 1.4);
   const usedFixtures = new Set((safeLegs || []).map((l) => l.fixtureId));
