@@ -42,7 +42,9 @@ export function DataSourceModal({
   onUsePreview,
   onResetDemo,
 }: DataSourceModalProps) {
-  const [urlInput, setUrlInput] = useState(dataSourceUrl);
+  const initialUrl =
+    dataSourceUrl && dataSourceUrl.startsWith('https://') ? dataSourceUrl : '';
+  const [urlInput, setUrlInput] = useState(initialUrl);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

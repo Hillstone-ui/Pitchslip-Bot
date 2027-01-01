@@ -102,12 +102,13 @@ export function PitchSlipApp() {
     }
   }, [state, hydrated]);
 
-  // HTTPS fetch for raw GitHub data/state.json with cached fallback
+  // HTTPS or same-origin /api/state fetch for data/state.json with cached fallback
   const fetchLiveStateJson = useCallback(
     async (url: string, showSuccessToast = true) => {
       const trimmed = url.trim();
       if (!trimmed) return;
-      if (!trimmed.startsWith('https://')) {
+      const isLocalApi = trimmed === '/api/state';
+      if (!isLocalApi && !trimmed.startsWith('https://')) {
         notify(
           'warning',
           'HTTPS URL Required',
@@ -118,7 +119,10 @@ export function PitchSlipApp() {
 
       setRefreshing(true);
       try {
-        const res = await fetch(trimmed, { cache: 'no-store' });
+        const cacheBusted = isLocalApi
+          ? `${trimmed}?t=${Date.now()}`
+          : `${trimmed}${trimmed.includes('?') ? '&' : '?'}t=${Date.now()}`;
+        const res = await fetch(cacheBusted, { cache: 'no-store' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const json = (await res.json()) as RemoteStateJson;
         if (!json || typeof json !== 'object' || !json.active_slips) {
@@ -131,17 +135,37 @@ export function PitchSlipApp() {
         setSettingsOpen(false);
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : 'Network unreachable';
-        notify(
-          'warning',
-          'Offline / Fallback Active',
-          `Could not fetch state.json (${msg}). Showing cached data.`
-        );
+        if (showSuccessToast) {
+          notify(
+            'warning',
+            'Offline / Fallback Active',
+            `Could not fetch state.json (${msg}). Showing cached data.`
+          );
+        }
       } finally {
         setRefreshing(false);
       }
     },
     [notify]
   );
+
+  // Immediately load latest live state.json on mount (saved URL or repo /api/state)
+  useEffect(() => {
+    if (!hydrated) return;
+    const targetUrl =
+      state.dataMode === 'live' && state.dataSourceUrl
+        ? state.dataSourceUrl
+        : state.dataMode === 'preview' && !state.dataSourceUrl
+          ? '/api/state'
+          : '';
+    if (!targetUrl) return;
+    const timer = window.setTimeout(() => {
+      void fetchLiveStateJson(targetUrl, false);
+    }, 0);
+    return () => window.clearTimeout(timer);
+    // Run once after hydration completes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated]);
 
   // Auto-refresh live state.json every 5 min when active/pending matches exist (0 extra API-Football calls)
   useEffect(() => {
@@ -184,7 +208,11 @@ export function PitchSlipApp() {
 
   const handleUsePreview = () => {
     const fresh = createSeedState();
-    setState((prev) => ({ ...fresh, timezoneOverride: prev.timezoneOverride }));
+    setState((prev) => ({
+      ...fresh,
+      dataSourceUrl: 'manual-preview',
+      timezoneOverride: prev.timezoneOverride,
+    }));
     setSelectedDateIso(todayIsoDate());
     setSettingsOpen(false);
     notify('info', 'Switched to Preview Data');
