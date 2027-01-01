@@ -117,6 +117,25 @@ export interface UnqualifiedHistoryItem {
   failedRules: string[];
 }
 
+export type ScannedMatchStatus =
+  | 'qualified_safe'
+  | 'qualified_daily2'
+  | 'fallback_safe'
+  | 'fallback_daily2'
+  | 'too_close'
+  | 'filtered_out'
+  | 'no_odds';
+
+export interface ScannedMatchItem {
+  fixture_id: number;
+  league: string;
+  match: string;
+  kickoff_utc: string;
+  kickoff_eat: string;
+  status: ScannedMatchStatus;
+  note: string;
+}
+
 export interface HistoryItem {
   id: string;
   dateIso: string;
@@ -270,6 +289,7 @@ export interface RemoteStateJson {
   } | null;
   last_scan_utc: string;
   api_calls_today: number;
+  scanned_matches?: ScannedMatchItem[];
 }
 
 export interface PitchChatMessage {
@@ -312,6 +332,7 @@ export interface PitchSlipState {
   } | null;
   unqualifiedHistory?: UnqualifiedHistoryItem[];
   unqualifiedStats?: { safe: LaneStats; daily2: LaneStats } | null;
+  scannedMatches?: ScannedMatchItem[];
   calendarDays: Record<string, CalendarSummary>;
   history: HistoryItem[];
 }

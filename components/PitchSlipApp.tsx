@@ -557,6 +557,7 @@ export function PitchSlipApp() {
             weeklyRollout={state.weeklyRollout}
             extraSlips={state.extraSlips}
             unqualifiedSlips={state.unqualifiedSlips}
+            scannedMatches={state.scannedMatches}
             onSetLaneStatus={handleSetLaneStatus}
             onCopyLaneSlip={handleCopyLaneSlip}
             onAskAiLane={handleAskAiLane}

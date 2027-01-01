@@ -11,6 +11,7 @@ import type {
   RemoteLegJson,
   RemoteSlipJson,
   RemoteStateJson,
+  ScannedMatchItem,
   SlipLane,
   SlipLeg,
   SlipStatus,
@@ -690,6 +691,13 @@ export function mergeRemoteStateJson(
         }
       : null;
 
+  const scannedMatches: ScannedMatchItem[] = Array.isArray(remote.scanned_matches)
+    ? remote.scanned_matches.filter(
+        (sm): sm is ScannedMatchItem =>
+          Boolean(sm && typeof sm.match === 'string' && typeof sm.kickoff_utc === 'string')
+      )
+    : [];
+
   const customFixtures = prev.fixtures.filter((f) => f.isCustom);
 
   return {
@@ -729,6 +737,7 @@ export function mergeRemoteStateJson(
     unqualifiedSlips,
     unqualifiedHistory,
     unqualifiedStats,
+    scannedMatches,
     calendarDays,
     history: mappedHistory,
   };

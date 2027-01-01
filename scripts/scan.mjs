@@ -7,13 +7,12 @@
  *   FOOTBALL_API_KEY    - API-Football (api-sports.io) key (free tier: 100 req/day, 10 req/min)
  *   TELEGRAM_BOT_TOKEN  - BotFather token
  *   TELEGRAM_CHAT_ID    - Target chat/channel ID
- *
- * Optional GitHub Actions Secrets:
- *   GEMINI_API_KEY      - Optional Gemini second-opinion risk review (gemini-helium)
+ *   GEMINI_API_KEY      - Mandatory Gemini AI risk review (gemini-helium)
  *
  * Optional env vars:
  *   SCAN_MODE           - "morning" | "live" | "settle" | "auto" (default: "auto")
  *   DRY_RUN             - "true" to skip saving state.json and sending Telegram
+ *   FORCE_SEND          - "true" to resend morning Telegram alert even if sent today
  */
 
 import fs from 'node:fs';
@@ -29,6 +28,8 @@ const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID || '';
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 const SCAN_MODE = (process.env.SCAN_MODE || 'auto').toLowerCase();
 const DRY_RUN = process.env.DRY_RUN === 'true';
+const FORCE_SEND = process.env.FORCE_SEND === 'true';
+const DISPLAY_TZ = 'Africa/Nairobi'; // East Africa Time (EAT = UTC+3)
 
 // API-Football free-tier safety limits
 const MAX_FREE_ODDS_PAGE = 3;
@@ -101,6 +102,21 @@ function sleep(ms) {
 
 function todayUtcIso() {
   return new Date().toISOString().slice(0, 10);
+}
+
+function formatEatTime(utcIso) {
+  const d = new Date(utcIso);
+  if (Number.isNaN(d.getTime())) return '—';
+  try {
+    return `${new Intl.DateTimeFormat('en-GB', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+      timeZone: DISPLAY_TZ,
+    }).format(d)} EAT`;
+  } catch {
+    return utcIso;
+  }
 }
 
 function isoWeekdayMon1(dateStr) {
@@ -212,6 +228,7 @@ function loadState() {
         },
         market_stats: parsed.market_stats || {},
         weekly_rollout: parsed.weekly_rollout || null,
+        scanned_matches: Array.isArray(parsed.scanned_matches) ? parsed.scanned_matches : [],
         last_scan_utc: parsed.last_scan_utc || new Date().toISOString(),
         api_calls_today: parsed.api_calls_today || 0,
         meta: {
@@ -240,6 +257,7 @@ function loadState() {
     unqualified_stats: { safe: emptyLaneStats(), daily2: emptyLaneStats() },
     market_stats: {},
     weekly_rollout: null,
+    scanned_matches: [],
     last_scan_utc: new Date().toISOString(),
     api_calls_today: 0,
     meta: {
@@ -910,14 +928,14 @@ function rawToFixtureIds(candidates, slip) {
 }
 
 // ---------------------------------------------------------------------------
-// 5. OPTIONAL GEMINI SECOND-OPINION REVIEW
+// 5. MANDATORY GEMINI AI RISK REVIEW (Interactions API REST)
 // ---------------------------------------------------------------------------
 async function runGeminiReview(slipsToReview) {
-  if (!GEMINI_API_KEY || slipsToReview.length === 0) {
-    if (!GEMINI_API_KEY) {
-      console.log('[Gemini] GEMINI_API_KEY not set — math & stats engine running standalone.');
-    }
-    return new Map();
+  if (slipsToReview.length === 0) return new Map();
+  if (!GEMINI_API_KEY) {
+    throw new Error(
+      'Missing GEMINI_API_KEY. Add GEMINI_API_KEY under GitHub → Settings → Secrets and variables → Actions (Gemini review is required).'
+    );
   }
 
   const summaries = slipsToReview
@@ -925,7 +943,7 @@ async function runGeminiReview(slipsToReview) {
       const legsText = s.legs
         .map(
           (l) =>
-            `${l.match} (${l.league}) | ${l.market} @ ${l.odds.toFixed(2)} | Conf ${l.confidence_pct}% | Edge ${l.edge_pct >= 0 ? '+' : ''}${l.edge_pct.toFixed(1)}% | Books ${l.bookmakers_count} | ${l.reason} | Risk: ${l.key_risk}`
+            `${l.match} (${l.league}, ${formatEatTime(l.kickoff_utc)}) | ${l.market} @ ${l.odds.toFixed(2)} | Conf ${l.confidence_pct}% | Edge ${l.edge_pct >= 0 ? '+' : ''}${l.edge_pct.toFixed(1)}% | Books ${l.bookmakers_count} | ${l.reason} | Risk: ${l.key_risk}`
         )
         .join(' ; ');
       const tag = !s.qualified ? 'NOT QUALIFIED FALLBACK' : s.is_bonus ? 'BONUS CARRYOVER' : 'QUALIFIED';
@@ -964,45 +982,47 @@ async function runGeminiReview(slipsToReview) {
     store: false,
   };
 
-  try {
-    const res = await fetch(GEMINI_INTERACTIONS_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': GEMINI_API_KEY,
-        'User-Agent': 'aistudio-build',
-      },
-      body: JSON.stringify(payload),
-    });
+  const res = await fetch(GEMINI_INTERACTIONS_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': GEMINI_API_KEY,
+      'User-Agent': 'aistudio-build',
+    },
+    body: JSON.stringify(payload),
+  });
 
-    if (!res.ok) {
-      const errText = await res.text();
-      console.warn(`[Gemini] Skipped review (HTTP ${res.status}): ${errText.slice(0, 160)}`);
-      return new Map();
-    }
-
-    const data = await res.json();
-    let outputText = data.output_text;
-    if (!outputText && Array.isArray(data.steps)) {
-      const trailing = [...data.steps].reverse().find((st) => st.type === 'model_output');
-      if (trailing && Array.isArray(trailing.content)) {
-        outputText = trailing.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
-      }
-    }
-    if (!outputText) return new Map();
-    const parsed = JSON.parse(outputText.trim());
-    const map = new Map();
-    for (const r of parsed.reviews || []) {
-      if (r.slot && r.verdict) {
-        map.set(r.slot, { verdict: r.verdict, summary: String(r.summary || '').slice(0, 140) });
-      }
-    }
-    console.log(`[Gemini] Reviewed ${map.size} shortlisted slip(s).`);
-    return map;
-  } catch (err) {
-    console.warn(`[Gemini] Review skipped due to error: ${err.message}`);
-    return new Map();
+  if (!res.ok) {
+    const errText = await res.text();
+    const hint =
+      res.status === 403 || res.status === 400
+        ? ' (Check GEMINI_API_KEY secret in GitHub Settings)'
+        : res.status === 429
+          ? ' (Gemini API quota/rate limit reached)'
+          : '';
+    throw new Error(`Gemini review failed HTTP ${res.status}${hint}: ${errText.slice(0, 200)}`);
   }
+
+  const data = await res.json();
+  let outputText = data.output_text;
+  if (!outputText && Array.isArray(data.steps)) {
+    const trailing = [...data.steps].reverse().find((st) => st.type === 'model_output');
+    if (trailing && Array.isArray(trailing.content)) {
+      outputText = trailing.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+    }
+  }
+  if (!outputText) {
+    throw new Error('Gemini review returned empty output.');
+  }
+  const parsed = JSON.parse(outputText.trim());
+  const map = new Map();
+  for (const r of parsed.reviews || []) {
+    if (r.slot && r.verdict) {
+      map.set(r.slot, { verdict: r.verdict, summary: String(r.summary || '').slice(0, 140) });
+    }
+  }
+  console.log(`[Gemini] Reviewed ${map.size} shortlisted slip(s) (REQUIRED check passed).`);
+  return map;
 }
 
 // ---------------------------------------------------------------------------
@@ -1376,14 +1396,14 @@ function formatSlipTelegram(dateStr, laneTitle, slip, isUnqualified = false) {
     : `⚽ PitchSlip · ${laneTitle} (${dateStr})`;
   const lines = slip.legs.map((l, i) => {
     const edgeStr = `${l.edge_pct >= 0 ? '+' : ''}${Number(l.edge_pct || 0).toFixed(1)}%`;
-    return `${i + 1}. [${l.league}] ${l.match}\n   ${l.market} @ ${Number(l.odds).toFixed(2)} (${l.bookmakers_count || 1} books)\n   Conf ${l.confidence_pct || '—'}% · Edge ${edgeStr}\n   Why: ${l.reason}`;
+    return `${i + 1}. [${l.league} · ${formatEatTime(l.kickoff_utc)}] ${l.match}\n   ${l.market} @ ${Number(l.odds).toFixed(2)} (${l.bookmakers_count || 1} books)\n   Conf ${l.confidence_pct || '—'}% · Edge ${edgeStr}\n   Why: ${l.reason}`;
   });
   const failedLine =
     isUnqualified && Array.isArray(slip.failed_rules) && slip.failed_rules.length > 0
       ? `\nFailed rule(s): ${slip.failed_rules.join('; ')}`
       : '';
   const aiLine = slip.ai_verdict
-    ? `\nAI Review: ${slip.ai_verdict}${slip.ai_note ? ` — ${slip.ai_note}` : ''}`
+    ? `\nGemini AI Review: ${slip.ai_verdict}${slip.ai_note ? ` — ${slip.ai_note}` : ''}`
     : '';
   return [header, '', ...lines, '', `Combined Odds: ${Number(slip.combined_odds).toFixed(2)}${failedLine}${aiLine}`].join('\n');
 }
@@ -1487,7 +1507,7 @@ async function runMorningScan(state) {
     }
   }
 
-  // Optional Gemini review on qualified slips
+  // Mandatory Gemini review on qualified slips
   const allQualified = [safeSlip, daily2Slip, ...extraSlips].filter(Boolean);
   const aiReviews = await runGeminiReview(allQualified);
   const geminiRejectReasons = new Map();
@@ -1557,6 +1577,60 @@ async function runMorningScan(state) {
     }
   }
 
+  // Record every scanned Men's fixture with EAT kickoff time & exact disposition
+  const qualSafeIds = new Set(safeSlip ? rawToFixtureIds(candidates, safeSlip) : []);
+  const qualDaily2Ids = new Set(daily2Slip ? rawToFixtureIds(candidates, daily2Slip) : []);
+  const unqSafeIds = new Set(unqSafe ? rawToFixtureIds(candidates, unqSafe) : []);
+  const unqDaily2Ids = new Set(unqDaily2 ? rawToFixtureIds(candidates, unqDaily2) : []);
+  const candCountByFixture = new Map();
+  for (const c of candidates) {
+    candCountByFixture.set(c.fixtureId, (candCountByFixture.get(c.fixtureId) || 0) + 1);
+  }
+  const nowCheckMs = Date.now();
+  const minKoMs = nowCheckMs + KICKOFF_BUFFER_MIN * 60 * 1000;
+
+  const scannedMatches = filteredFixtures
+    .sort((a, b) => new Date(a.fixture?.date || 0) - new Date(b.fixture?.date || 0))
+    .slice(0, 30)
+    .map((fx) => {
+      const fid = fx.fixture?.id;
+      const league = fx.league?.name || 'Men’s Football';
+      const match = `${fx.teams?.home?.name || 'Home'} vs ${fx.teams?.away?.name || 'Away'}`;
+      const kickoffUtc = fx.fixture?.date || new Date().toISOString();
+      const kickoffEat = formatEatTime(kickoffUtc);
+      const koMs = new Date(kickoffUtc).getTime();
+      const optionCount = candCountByFixture.get(fid) || 0;
+
+      let status = 'no_odds';
+      let note = 'No bookmaker odds returned';
+      if (qualSafeIds.has(fid)) {
+        status = 'qualified_safe';
+        note = 'Selected for Safe Anchor';
+      } else if (qualDaily2Ids.has(fid)) {
+        status = 'qualified_daily2';
+        note = 'Selected for Daily 2.00';
+      } else if (unqSafeIds.has(fid)) {
+        status = 'fallback_safe';
+        note = 'Used in NOT QUALIFIED Safe fallback';
+      } else if (unqDaily2Ids.has(fid)) {
+        status = 'fallback_daily2';
+        note = 'Used in NOT QUALIFIED Daily 2.00 fallback';
+      } else if (Number.isFinite(koMs) && koMs < minKoMs) {
+        status = 'too_close';
+        note = `Skipped (kickoff < ${KICKOFF_BUFFER_MIN}m or started)`;
+      } else if (optionCount > 0) {
+        status = 'filtered_out';
+        note = `${optionCount} option(s) missed strict rules`;
+      }
+      return { fixture_id: fid, league, match, kickoff_utc: kickoffUtc, kickoff_eat: kickoffEat, status, note };
+    });
+
+  console.log(`[Scanned Matches] ${scannedMatches.length} Men's fixture(s) for ${dateStr}:`);
+  for (const sm of scannedMatches) {
+    console.log(`  - [${sm.league} · ${sm.kickoff_eat}] ${sm.match} => ${sm.status} (${sm.note})`);
+  }
+  state.scanned_matches = scannedMatches;
+
   // Track official Standby days (unqualified slips do NOT count as qualified!)
   if (!safeSlip && !meta.standby_dates.safe.includes(dateStr)) {
     meta.standby_dates.safe = [...meta.standby_dates.safe, dateStr].slice(-90);
@@ -1595,8 +1669,17 @@ async function runMorningScan(state) {
   };
   state.market_stats = recalcMarketStats(state.history);
 
-  if (meta.last_morning_sent_date !== dateStr) {
+  if (FORCE_SEND || meta.last_morning_sent_date !== dateStr) {
     const rolloutLine = `Weekly Rollout (${wk}): Safe ${state.weekly_rollout.safe_placed}/${WEEKLY_TARGETS.safe} · Daily 2.00 ${state.weekly_rollout.daily2_placed}/${WEEKLY_TARGETS.daily2}${approvedExtras.length > 0 ? ` (+${approvedExtras.length} carryover)` : ''}`;
+    const scannedPreview =
+      scannedMatches.length > 0
+        ? `\nScanned (${scannedMatches.length}):\n` +
+          scannedMatches
+            .slice(0, 8)
+            .map((sm) => `• [${sm.kickoff_eat}] ${sm.match} (${sm.league}) — ${sm.note}`)
+            .join('\n')
+        : '';
+
     let msg;
     if (hasAnyQualified) {
       msg = [
@@ -1614,18 +1697,19 @@ async function runMorningScan(state) {
       ].join('\n\n————————————\n\n');
     } else if (unqSafe || unqDaily2) {
       const blocks = [
-        `⚠️ PitchSlip Daily Alert (${dateStr})\nNo qualified slips cleared today’s confidence & edge thresholds.\nBelow are best-available NOT QUALIFIED fallbacks (High Risk — paper-tracked separately):`,
+        `⚠️ PitchSlip Daily Alert (${dateStr} · EAT)\nNo qualified slips cleared today’s confidence & edge thresholds.\nBelow are best-available NOT QUALIFIED fallbacks (High Risk — paper-tracked separately):`,
       ];
       if (unqSafe) blocks.push(formatSlipTelegram(dateStr, 'Safe Anchor Range', unqSafe, true));
       if (unqDaily2) blocks.push(formatSlipTelegram(dateStr, 'Daily 2.00 Range', unqDaily2, true));
-      blocks.push(rolloutLine);
+      blocks.push(`${rolloutLine}${scannedPreview}`);
       msg = blocks.join('\n\n————————————\n\n');
     } else {
       msg = [
-        `⚽ PitchSlip · Daily Update (${dateStr})`,
+        `⚽ PitchSlip · Daily Update (${dateStr} · EAT)`,
         '',
-        'Standby — no target Men’s fixtures with odds were available today.',
-        `Scanned ${filteredFixtures.length} target fixture(s).`,
+        'Standby — no target Men’s fixtures with usable pre-match odds were available right now.',
+        `Total target fixtures found: ${filteredFixtures.length}.${scannedPreview}`,
+        '',
         'Missed slots carried over in this week’s rollout.',
         rolloutLine,
       ].join('\n');
@@ -1633,7 +1717,7 @@ async function runMorningScan(state) {
     const sent = await sendTelegram(msg);
     if (sent) meta.last_morning_sent_date = dateStr;
   } else {
-    console.log('[Scan] Morning update already sent to Telegram today.');
+    console.log('[Scan] Morning update already sent to Telegram today. Use force_send=true to resend.');
   }
 
   state.meta = meta;
@@ -1656,12 +1740,18 @@ async function main() {
     console.error('Missing FOOTBALL_API_KEY environment variable.');
     process.exit(1);
   }
+  if (!GEMINI_API_KEY) {
+    console.error(
+      'Missing GEMINI_API_KEY environment variable. Gemini review is required — add it in GitHub → Settings → Secrets and variables → Actions.'
+    );
+    process.exit(1);
+  }
 
   const state = loadState();
   const mode = SCAN_MODE === 'auto' ? resolveAutoMode() : SCAN_MODE;
 
   console.log(
-    `[PitchSlip] Running mode="${mode}" (dryRun=${DRY_RUN}, gemini=${Boolean(GEMINI_API_KEY)})...`
+    `[PitchSlip] Running mode="${mode}" (dryRun=${DRY_RUN}, forceSend=${FORCE_SEND}, tz=EAT/UTC+3, gemini=REQUIRED)...`
   );
 
   if (mode === 'live') {

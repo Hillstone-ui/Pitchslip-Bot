@@ -39,6 +39,7 @@ import type {
   CalendarSummary,
   DateFilter,
   ExtraSlipSummary,
+  ScannedMatchItem,
   SlipLane,
   SlipLeg,
   SlipStatus,
@@ -64,6 +65,7 @@ interface TodaysSlipTabProps {
     safe: UnqualifiedSlipSummary | null;
     daily2: UnqualifiedSlipSummary | null;
   } | null;
+  scannedMatches?: ScannedMatchItem[];
   onSetLaneStatus: (lane: SlipLane, status: 'Won' | 'Lost' | 'Void') => void;
   onCopyLaneSlip: (lane: SlipLane, legs: SlipLeg[], dateIso: string) => void;
   onAskAiLane: (lane: SlipLane, legs: SlipLeg[]) => void;
@@ -545,6 +547,7 @@ export function TodaysSlipTab({
   weeklyRollout,
   extraSlips,
   unqualifiedSlips,
+  scannedMatches,
   onSetLaneStatus,
   onCopyLaneSlip,
   onAskAiLane,
@@ -553,6 +556,7 @@ export function TodaysSlipTab({
 }: TodaysSlipTabProps) {
   const [swapTarget, setSwapTarget] = useState<SlipLane>('safe');
   const [replaceSlot, setReplaceSlot] = useState<0 | 1>(1);
+  const [scannedOpen, setScannedOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerYear, setPickerYear] = useState(() => Number(selectedDateIso.slice(0, 4)) || new Date().getUTCFullYear());
   const [pickerMonth, setPickerMonth] = useState(() => (Number(selectedDateIso.slice(5, 7)) || new Date().getUTCMonth() + 1) - 1);
@@ -1192,6 +1196,101 @@ export function TodaysSlipTab({
           </table>
         </div>
       </section>
+
+      {/* Collapsible Scanned Matches (EAT) — Live state.json visibility */}
+      {activeBucket === 'Today' && scannedMatches && scannedMatches.length > 0 && (
+        <section className="rounded-xl border border-[#E5E9E7] bg-white shadow-sm overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setScannedOpen((v) => !v)}
+            aria-expanded={scannedOpen}
+            className="flex w-full items-center justify-between gap-2 px-4 py-2.5 bg-[#FAFBFB] hover:bg-[#F4F6F5] transition-colors text-left"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-[13.5px] font-bold text-[#111827] tracking-tight">
+                Scanned Matches (EAT)
+              </h3>
+              <span className="rounded-full bg-[#F1F5F9] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#475569] tabular-nums">
+                {scannedMatches.length} fixtures
+              </span>
+              <span className="hidden sm:inline text-[11.5px] text-[#64748B]">
+                UTC+3 · East Africa Time
+              </span>
+            </div>
+            <ChevronDown
+              className={`h-4 w-4 text-[#64748B] transition-transform ${
+                scannedOpen ? 'rotate-180 text-[#0F6B4B]' : ''
+              }`}
+            />
+          </button>
+
+          {scannedOpen && (
+            <div className="overflow-x-auto border-t border-[#E5E9E7]">
+              <table className="w-full text-left text-[12px] border-collapse">
+                <thead>
+                  <tr className="border-b border-[#E5E9E7] bg-white text-[11px] font-semibold text-[#64748B]">
+                    <th className="py-2 px-4">Kickoff (EAT)</th>
+                    <th className="py-2 px-3">Match</th>
+                    <th className="py-2 px-3">League</th>
+                    <th className="py-2 px-4">Outcome</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#F1F5F9]">
+                  {scannedMatches.map((sm) => {
+                    const pillClass =
+                      sm.status === 'qualified_safe'
+                        ? 'bg-[#ECF7F2] text-[#0F6B4B]'
+                        : sm.status === 'qualified_daily2'
+                          ? 'bg-[#EEF2FF] text-[#3730A3]'
+                          : sm.status === 'fallback_safe' || sm.status === 'fallback_daily2'
+                            ? 'bg-[#FEE2E2] text-[#B91C1C]'
+                            : sm.status === 'too_close'
+                              ? 'bg-[#FEF3C7] text-[#B45309]'
+                              : 'bg-[#F1F5F9] text-[#475569]';
+                    const statusLabel =
+                      sm.status === 'qualified_safe'
+                        ? 'Safe Pick'
+                        : sm.status === 'qualified_daily2'
+                          ? 'Daily 2.00'
+                          : sm.status === 'fallback_safe'
+                            ? 'Fallback Safe'
+                            : sm.status === 'fallback_daily2'
+                              ? 'Fallback 2.00'
+                              : sm.status === 'too_close'
+                                ? 'Too Close'
+                                : sm.status === 'filtered_out'
+                                  ? 'Filtered'
+                                  : 'No Odds';
+                    return (
+                      <tr key={`${sm.fixture_id}-${sm.match}`} className="hover:bg-[#F8FAF9]">
+                        <td className="py-2 px-4 font-mono text-[11.5px] text-[#475569] tabular-nums whitespace-nowrap">
+                          {sm.kickoff_eat}
+                        </td>
+                        <td className="py-2 px-3 font-semibold text-[#111827] whitespace-nowrap">
+                          {sm.match}
+                        </td>
+                        <td className="py-2 px-3 text-[#64748B] whitespace-nowrap">
+                          {sm.league}
+                        </td>
+                        <td className="py-2 px-4">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10.5px] font-semibold whitespace-nowrap ${pillClass}`}
+                            >
+                              {statusLabel}
+                            </span>
+                            <span className="text-[11.5px] text-[#64748B]">{sm.note}</span>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 }

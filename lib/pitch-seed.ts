@@ -837,7 +837,7 @@ export function createSeedState(): PitchSlipState {
     version: 5,
     dataSourceUrl: '',
     dataMode: 'preview',
-    timezoneOverride: '',
+    timezoneOverride: 'Africa/Nairobi',
     lastScanUtc: new Date().toISOString(),
     apiCallsToday: 14,
     fixtures: createSeedFixtures(),
