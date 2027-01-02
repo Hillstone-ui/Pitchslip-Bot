@@ -5,72 +5,7 @@
   },
   "extra_slips": [],
   "unqualified_slips": {
-    "safe": {
-      "id": "2027-01-01-safe-unq",
-      "date": "2027-01-01",
-      "lane": "safe",
-      "is_bonus": false,
-      "qualified": false,
-      "failed_rules": [
-        "Confidence 57% < 68% minimum"
-      ],
-      "status": "Won",
-      "combined_odds": 1.4,
-      "avg_confidence_pct": 57,
-      "avg_edge_pct": -0.8,
-      "legs": [
-        {
-          "id": "api-1557552-o15",
-          "league": "Premier League",
-          "match": "Leeds vs Everton",
-          "homeTeam": "Leeds",
-          "awayTeam": "Everton",
-          "kickoff_utc": "2027-01-01T20:00:00+00:00",
-          "market": "Over/Under: Over 1.5",
-          "market_category": "Over 1.5 Goals",
-          "pick": "O1.5",
-          "odds": 1.4,
-          "median_odds": 1.37,
-          "best_odds": 1.4,
-          "bookmakers_count": 7,
-          "bookmaker_source": "Consensus",
-          "outlier_filtered": false,
-          "implied_prob_pct": 71.4,
-          "fair_prob_pct": 69,
-          "reason": "Expected 2.35 goals (Poisson O1.5 68%, avg 1.5/1.0 scored).",
-          "lineup_status": "Unconfirmed",
-          "confidence_pct": 57,
-          "edge_pct": -0.8,
-          "model_prob_pct": 68.2,
-          "goals_for_home": 1.5,
-          "goals_against_home": 0.8,
-          "goals_for_away": 1,
-          "goals_against_away": 1.4,
-          "home_form": [
-            "W",
-            "D",
-            "W",
-            "L",
-            "W"
-          ],
-          "away_form": [
-            "D",
-            "L",
-            "L",
-            "L",
-            "D"
-          ],
-          "h2h_note": "Last 6 H2H: 1W-3D-2L (O1.5: 4/6, BTTS: 3/6).",
-          "key_risk": "3 listed absence(s) (B. Aaronson, M. Joseph) · Feed note: Winner : Leeds",
-          "match_status": "FT",
-          "elapsed": 90,
-          "live_score": "3-1",
-          "live_outcome": "won"
-        }
-      ],
-      "ai_verdict": "REJECT",
-      "ai_note": "Unqualified fallback with negative edge (-0.8%) and low confidence (57%) despite strong Poisson."
-    },
+    "safe": null,
     "daily2": null
   },
   "history": [],
@@ -103,7 +38,7 @@
       "avg_odds_landed": 0,
       "current_streak": 0,
       "best_streak": 0,
-      "standby_days": 1
+      "standby_days": 2
     },
     "daily2": {
       "won": 0,
@@ -116,7 +51,7 @@
       "avg_odds_landed": 0,
       "current_streak": 0,
       "best_streak": 0,
-      "standby_days": 1
+      "standby_days": 2
     }
   },
   "unqualified_stats": {
@@ -193,39 +128,300 @@
     "week_key": "2026-W53",
     "safe_placed": 0,
     "safe_target": 7,
-    "safe_carryover_open": 5,
+    "safe_carryover_open": 6,
     "daily2_placed": 0,
     "daily2_target": 7,
-    "daily2_carryover_open": 5,
+    "daily2_carryover_open": 6,
     "bonus_slips_today": 0
   },
   "scanned_matches": [
     {
-      "fixture_id": 1557552,
+      "fixture_id": 1550249,
+      "league": "Serie A",
+      "match": "Cagliari vs Genoa",
+      "kickoff_utc": "2027-01-02T11:30:00+00:00",
+      "kickoff_eat": "14:30 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1556754,
+      "league": "Premiership",
+      "match": "Dundee vs Dundee Utd",
+      "kickoff_utc": "2027-01-02T12:30:00+00:00",
+      "kickoff_eat": "15:30 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1557550,
       "league": "Premier League",
-      "match": "Leeds vs Everton",
-      "kickoff_utc": "2027-01-01T20:00:00+00:00",
+      "match": "Brighton vs Manchester United",
+      "kickoff_utc": "2027-01-02T12:30:00+00:00",
+      "kickoff_eat": "15:30 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1643093,
+      "league": "Pro League",
+      "match": "Al-Dhafra vs Ajman",
+      "kickoff_utc": "2027-01-02T12:55:00+00:00",
+      "kickoff_eat": "15:55 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1643094,
+      "league": "Pro League",
+      "match": "Dubai United vs Al Ain",
+      "kickoff_utc": "2027-01-02T12:55:00+00:00",
+      "kickoff_eat": "15:55 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1570082,
+      "league": "Segunda División",
+      "match": "Eibar vs Real Sociedad II",
+      "kickoff_utc": "2027-01-02T13:00:00+00:00",
+      "kickoff_eat": "16:00 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1570509,
+      "league": "La Liga",
+      "match": "Rayo Vallecano vs Atletico Madrid",
+      "kickoff_utc": "2027-01-02T13:00:00+00:00",
+      "kickoff_eat": "16:00 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1603119,
+      "league": "Pro League",
+      "match": "Al-Faisaly FC vs Al Riyadh",
+      "kickoff_utc": "2027-01-02T13:30:00+00:00",
+      "kickoff_eat": "16:30 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1550251,
+      "league": "Serie A",
+      "match": "Fiorentina vs Lazio",
+      "kickoff_utc": "2027-01-02T14:00:00+00:00",
+      "kickoff_eat": "17:00 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1550255,
+      "league": "Serie A",
+      "match": "Torino vs Venezia",
+      "kickoff_utc": "2027-01-02T14:00:00+00:00",
+      "kickoff_eat": "17:00 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1603117,
+      "league": "Pro League",
+      "match": "Al Diriyah vs Al Shabab",
+      "kickoff_utc": "2027-01-02T14:55:00+00:00",
+      "kickoff_eat": "17:55 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1556755,
+      "league": "Premiership",
+      "match": "Falkirk vs Hibernian",
+      "kickoff_utc": "2027-01-02T15:00:00+00:00",
+      "kickoff_eat": "18:00 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1556756,
+      "league": "Premiership",
+      "match": "Heart Of Midlothian vs Kilmarnock",
+      "kickoff_utc": "2027-01-02T15:00:00+00:00",
+      "kickoff_eat": "18:00 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1556757,
+      "league": "Premiership",
+      "match": "Motherwell vs ST Johnstone",
+      "kickoff_utc": "2027-01-02T15:00:00+00:00",
+      "kickoff_eat": "18:00 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1557547,
+      "league": "Premier League",
+      "match": "Arsenal vs Ipswich",
+      "kickoff_utc": "2027-01-02T15:00:00+00:00",
+      "kickoff_eat": "18:00 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1557549,
+      "league": "Premier League",
+      "match": "Brentford vs Crystal Palace",
+      "kickoff_utc": "2027-01-02T15:00:00+00:00",
+      "kickoff_eat": "18:00 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1557553,
+      "league": "Premier League",
+      "match": "Liverpool vs Coventry",
+      "kickoff_utc": "2027-01-02T15:00:00+00:00",
+      "kickoff_eat": "18:00 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1557555,
+      "league": "Premier League",
+      "match": "Nottingham Forest vs Fulham",
+      "kickoff_utc": "2027-01-02T15:00:00+00:00",
+      "kickoff_eat": "18:00 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1557556,
+      "league": "Premier League",
+      "match": "Sunderland vs Hull City",
+      "kickoff_utc": "2027-01-02T15:00:00+00:00",
+      "kickoff_eat": "18:00 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1570084,
+      "league": "Segunda División",
+      "match": "Girona vs Sabadell",
+      "kickoff_utc": "2027-01-02T15:15:00+00:00",
+      "kickoff_eat": "18:15 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1570506,
+      "league": "La Liga",
+      "match": "Levante vs Valencia",
+      "kickoff_utc": "2027-01-02T15:15:00+00:00",
+      "kickoff_eat": "18:15 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1552855,
+      "league": "Ligue 1",
+      "match": "Stade Brestois 29 vs Marseille",
+      "kickoff_utc": "2027-01-02T16:00:00+00:00",
+      "kickoff_eat": "19:00 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1643095,
+      "league": "Pro League",
+      "match": "Al-Wasl FC vs Al Nasr",
+      "kickoff_utc": "2027-01-02T16:00:00+00:00",
+      "kickoff_eat": "19:00 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1603123,
+      "league": "Pro League",
+      "match": "Al-Qadisiyah FC vs Al Khaleej Saihat",
+      "kickoff_utc": "2027-01-02T16:30:00+00:00",
+      "kickoff_eat": "19:30 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1550247,
+      "league": "Serie A",
+      "match": "AS Roma vs Frosinone",
+      "kickoff_utc": "2027-01-02T17:00:00+00:00",
+      "kickoff_eat": "20:00 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1557548,
+      "league": "Premier League",
+      "match": "Bournemouth vs Aston Villa",
+      "kickoff_utc": "2027-01-02T17:30:00+00:00",
+      "kickoff_eat": "20:30 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1570090,
+      "league": "Segunda División",
+      "match": "Valladolid vs Burgos",
+      "kickoff_utc": "2027-01-02T17:30:00+00:00",
+      "kickoff_eat": "20:30 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1570511,
+      "league": "La Liga",
+      "match": "Real Sociedad vs Osasuna",
+      "kickoff_utc": "2027-01-02T17:30:00+00:00",
+      "kickoff_eat": "20:30 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1550253,
+      "league": "Serie A",
+      "match": "Monza vs AC Milan",
+      "kickoff_utc": "2027-01-02T19:45:00+00:00",
+      "kickoff_eat": "22:45 EAT",
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
+    },
+    {
+      "fixture_id": 1552858,
+      "league": "Ligue 1",
+      "match": "Lorient vs Auxerre",
+      "kickoff_utc": "2027-01-02T20:00:00+00:00",
       "kickoff_eat": "23:00 EAT",
-      "status": "fallback_safe",
-      "choice": "Over 1.5 Goals",
-      "odds": 1.4,
-      "note": "NOT QUALIFIED Safe: Over 1.5 Goals @ 1.40"
+      "status": "no_odds",
+      "note": "No bookmaker odds returned"
     }
   ],
-  "last_scan_utc": "2027-01-01T23:05:01.095Z",
-  "api_calls_today": 0,
+  "last_scan_utc": "2027-01-02T04:23:12.775Z",
+  "api_calls_today": 9,
   "meta": {
-    "last_morning_sent_date": "2027-01-01",
+    "last_morning_sent_date": "2027-01-02",
     "last_settled_ids": [],
     "last_unqualified_settled_ids": [
       "2027-01-01-safe-unq"
     ],
     "standby_dates": {
       "safe": [
-        "2027-01-01"
+        "2027-01-01",
+        "2027-01-02"
       ],
       "daily2": [
-        "2027-01-01"
+        "2027-01-01",
+        "2027-01-02"
       ]
     },
     "live_alerts_sent": {
