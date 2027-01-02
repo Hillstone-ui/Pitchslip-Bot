@@ -1939,8 +1939,8 @@ function resolveAutoMode() {
   const now = new Date();
   const h = now.getUTCHours();
   const m = now.getUTCMinutes();
-  if (h >= 6 && h < 9) return 'morning';
-  if ((h === 22 && m >= 20) || h >= 23 || h < 6) return 'settle';
+  if (h >= 2 && h < 6) return 'morning';
+  if ((h === 22 && m >= 20) || h >= 23 || h < 2) return 'settle';
   return 'live';
 }
 
