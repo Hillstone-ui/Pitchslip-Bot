@@ -37,6 +37,7 @@ const DISPLAY_TZ = 'Africa/Nairobi'; // East Africa Time (EAT = UTC+3)
 const MAX_FREE_ODDS_PAGE = 3;
 const MAX_CALLS_PER_RUN = 28;
 const MAX_CALLS_PER_MINUTE = 8; // Free plan allows 10/min
+const MAX_ODDS_DIRECT_FIXTURES = 16;
 const MAX_PREDICTION_CHECKS = 6;
 const MAX_INJURY_CHECKS = 3;
 const KICKOFF_BUFFER_MIN = 45;
@@ -591,65 +592,64 @@ function extractCandidates(oddsRows, fixtureMap) {
 // 2. ODDS FETCHING (FREE-TIER SAFE)
 // ---------------------------------------------------------------------------
 async function fetchTargetOdds(dateStr, filteredFixtures) {
-  if (filteredFixtures.length === 0) return [];
+  const checkedFixtureIds = new Set();
+  const oddsErrors = new Map();
+  if (filteredFixtures.length === 0) {
+    return { oddsRows: [], checkedFixtureIds, oddsErrors };
+  }
 
-  const prioritized = [...filteredFixtures].sort((a, b) => {
-    const pa = LEAGUE_PRIORITY.get(Number(a.league?.id)) ?? 99;
-    const pb = LEAGUE_PRIORITY.get(Number(b.league?.id)) ?? 99;
-    return pa - pb;
-  });
+  const nowMs = Date.now();
+  const minKoMs = nowMs + KICKOFF_BUFFER_MIN * 60 * 1000;
+
+  // Prefer eligible (not-yet-started, >= 45m buffer) non-cup top leagues first
+  const eligible = filteredFixtures
+    .filter((fx) => {
+      const koMs = new Date(fx.fixture?.date || 0).getTime();
+      return !Number.isFinite(koMs) || koMs >= minKoMs;
+    })
+    .sort((a, b) => {
+      const cupA = CUP_LEAGUE_IDS.has(Number(a.league?.id)) ? 1 : 0;
+      const cupB = CUP_LEAGUE_IDS.has(Number(b.league?.id)) ? 1 : 0;
+      if (cupA !== cupB) return cupA - cupB;
+      const pa = LEAGUE_PRIORITY.get(Number(a.league?.id)) ?? 99;
+      const pb = LEAGUE_PRIORITY.get(Number(b.league?.id)) ?? 99;
+      if (pa !== pb) return pa - pb;
+      return new Date(a.fixture?.date || 0) - new Date(b.fixture?.date || 0);
+    });
 
   const allOddsRows = [];
   let calls = 0;
+  const targets = eligible.slice(0, MAX_ODDS_DIRECT_FIXTURES);
+  const reserveCalls = MAX_PREDICTION_CHECKS + 1;
 
-  if (prioritized.length <= 6) {
-    for (const fx of prioritized) {
-      if (apiCallsUsed >= MAX_CALLS_PER_RUN - MAX_PREDICTION_CHECKS) break;
-      calls += 1;
-      try {
-        const rows = await apiGet(`/odds?fixture=${fx.fixture.id}`);
-        allOddsRows.push(...rows);
-      } catch (err) {
-        console.warn(`[Scan] Skipping fixture ${fx.fixture.id} odds: ${err.message}`);
-      }
-    }
-    console.log(`[Scan] Checked odds for ${calls} fixture(s) directly → ${allOddsRows.length} odds entries.`);
-    return allOddsRows;
-  }
-
-  const leagueGroups = new Map();
-  for (const fx of prioritized) {
-    const leagueId = fx.league?.id;
-    const season = fx.league?.season;
-    if (!leagueId || !season) continue;
-    const key = `${leagueId}:${season}`;
-    if (!leagueGroups.has(key)) leagueGroups.set(key, { leagueId, season });
-  }
-
-  for (const { leagueId, season } of [...leagueGroups.values()].slice(0, 8)) {
-    if (apiCallsUsed >= MAX_CALLS_PER_RUN - MAX_PREDICTION_CHECKS - 2) break;
+  for (const fx of targets) {
+    const fid = fx.fixture?.id;
+    if (!fid) continue;
+    if (apiCallsUsed >= MAX_CALLS_PER_RUN - reserveCalls) break;
+    checkedFixtureIds.add(fid);
     calls += 1;
     try {
-      const first = await apiGetWithPaging(
-        `/odds?date=${dateStr}&league=${leagueId}&season=${season}&page=1`
-      );
-      allOddsRows.push(...first.response);
-      const maxPages = Math.min(first.total, MAX_FREE_ODDS_PAGE);
-      for (let p = 2; p <= maxPages; p++) {
-        if (apiCallsUsed >= MAX_CALLS_PER_RUN - MAX_PREDICTION_CHECKS - 2) break;
-        calls += 1;
-        const nextPage = await apiGetWithPaging(
-          `/odds?date=${dateStr}&league=${leagueId}&season=${season}&page=${p}`
-        );
-        allOddsRows.push(...nextPage.response);
+      // Proven Free-plan endpoint: /odds?fixture=<id> (avoids league+season & page>3 quirks)
+      const rows = await apiGet(`/odds?fixture=${fid}`);
+      allOddsRows.push(...rows);
+      if (rows.length === 0) {
+        console.log(`[Odds] Empty response for fixture ${fid} (${fx.teams?.home?.name} vs ${fx.teams?.away?.name}).`);
       }
     } catch (err) {
-      console.warn(`[Scan] Skipping league ${leagueId} odds: ${err.message}`);
+      const shortMsg = String(err?.message || 'error').slice(0, 110);
+      oddsErrors.set(fid, shortMsg);
+      console.warn(`[Scan] Skipping fixture ${fid} odds: ${shortMsg}`);
+      if (/requests|limit|quota/i.test(shortMsg)) {
+        console.warn('[Scan] Hit API quota/rate limit — stopping further odds calls.');
+        break;
+      }
     }
   }
 
-  console.log(`[Scan] Checked ${calls} league odds request(s) (max page ${MAX_FREE_ODDS_PAGE}) → ${allOddsRows.length} odds entries.`);
-  return allOddsRows;
+  console.log(
+    `[Scan] Direct odds check: ${calls}/${eligible.length} eligible fixture(s) queried → ${allOddsRows.length} odds entries (${oddsErrors.size} error(s)).`
+  );
+  return { oddsRows: allOddsRows, checkedFixtureIds, oddsErrors };
 }
 
 // ---------------------------------------------------------------------------
@@ -1604,7 +1604,10 @@ async function runMorningScan(state) {
   const fixtureMap = new Map(filteredFixtures.map((fx) => [fx.fixture?.id, fx]));
   console.log(`[Scan] Found ${filteredFixtures.length} target Men's fixtures for ${dateStr}.`);
 
-  const allOddsRows = await fetchTargetOdds(dateStr, filteredFixtures);
+  const { oddsRows: allOddsRows, checkedFixtureIds, oddsErrors } = await fetchTargetOdds(
+    dateStr,
+    filteredFixtures
+  );
   const rawCandidates = extractCandidates(allOddsRows, fixtureMap);
   console.log(`[Scan] Extracted ${rawCandidates.length} multi-bookmaker market option(s).`);
 
@@ -1762,9 +1765,15 @@ async function runMorningScan(state) {
   registerSlipChoices(unqSafe);
   registerSlipChoices(unqDaily2);
 
+  const statusRank = (s) => {
+    if (s === 'qualified_safe' || s === 'qualified_daily2') return 1;
+    if (s === 'fallback_safe' || s === 'fallback_daily2') return 2;
+    if (s === 'filtered_out') return 3;
+    if (s === 'no_odds') return 4;
+    return 5;
+  };
+
   const scannedMatches = filteredFixtures
-    .sort((a, b) => new Date(a.fixture?.date || 0) - new Date(b.fixture?.date || 0))
-    .slice(0, 30)
     .map((fx) => {
       const fid = fx.fixture?.id;
       const league = fx.league?.name || 'Men’s Football';
@@ -1776,7 +1785,9 @@ async function runMorningScan(state) {
       const picked = selectedByFixtureId.get(fid) || null;
 
       let status = 'no_odds';
-      let note = 'No bookmaker odds returned';
+      let note = checkedFixtureIds.has(fid)
+        ? 'No pre-match odds yet in feed'
+        : `Not checked (free-tier cap: top ${MAX_ODDS_DIRECT_FIXTURES})`;
       if (qualSafeIds.has(fid)) {
         status = 'qualified_safe';
         note = picked ? `Safe Anchor: ${picked.choice} @ ${picked.odds.toFixed(2)}` : 'Selected for Safe Anchor';
@@ -1795,6 +1806,9 @@ async function runMorningScan(state) {
       } else if (optionCount > 0) {
         status = 'filtered_out';
         note = `${optionCount} option(s) missed strict rules`;
+      } else if (oddsErrors.has(fid)) {
+        status = 'no_odds';
+        note = `Odds error: ${oddsErrors.get(fid)}`;
       }
       return {
         fixture_id: fid,
@@ -1806,7 +1820,13 @@ async function runMorningScan(state) {
         ...(picked ? { choice: picked.choice, odds: picked.odds } : {}),
         note,
       };
-    });
+    })
+    .sort((a, b) => {
+      const rDiff = statusRank(a.status) - statusRank(b.status);
+      if (rDiff !== 0) return rDiff;
+      return new Date(a.kickoff_utc) - new Date(b.kickoff_utc);
+    })
+    .slice(0, 30);
 
   console.log(`[Scanned Matches] ${scannedMatches.length} Men's fixture(s) for ${dateStr}:`);
   for (const sm of scannedMatches) {
@@ -1919,7 +1939,7 @@ async function runMorningScan(state) {
         `⚽ <b>PITCHSLIP · DAILY UPDATE</b>  <code>${escapeHtml(dateStr)}</code>`,
         '',
         '⚪ <b>Standby</b> — <i>No target Men’s fixtures with usable pre-match odds were available right now.</i>',
-        `🔎 <b>Fixtures checked:</b> <code>${filteredFixtures.length}</code>`,
+        `🔎 <b>Fixtures:</b> <code>${filteredFixtures.length}</code>  ·  <b>Odds queried:</b> <code>${checkedFixtureIds.size}</code>  ·  <b>Returned:</b> <code>${allOddsRows.length}</code>${oddsErrors.size > 0 ? `  ·  <b>Errors:</b> <code>${oddsErrors.size}</code>` : ''}`,
         rolloutLine + scannedPreview,
       ].join('\n');
     }
