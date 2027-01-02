@@ -1,9 +1,284 @@
 {
   "active_slips": {
-    "safe": null,
-    "daily2": null
+    "safe": {
+      "id": "2027-01-02-safe",
+      "date": "2027-01-02",
+      "lane": "safe",
+      "is_bonus": false,
+      "qualified": true,
+      "failed_rules": [],
+      "status": "Pending",
+      "combined_odds": 1.37,
+      "avg_confidence_pct": 75,
+      "avg_edge_pct": 3.6,
+      "legs": [
+        {
+          "id": "api-1557549-1x",
+          "league": "Premier League",
+          "match": "Brentford vs Crystal Palace",
+          "homeTeam": "Brentford",
+          "awayTeam": "Crystal Palace",
+          "kickoff_utc": "2027-01-02T15:00:00+00:00",
+          "market": "Double Chance: 1X",
+          "market_category": "Double Chance",
+          "pick": "1X",
+          "odds": 1.17,
+          "median_odds": 1.15,
+          "best_odds": 1.17,
+          "bookmakers_count": 8,
+          "bookmaker_source": "Consensus",
+          "outlier_filtered": false,
+          "implied_prob_pct": 85.5,
+          "fair_prob_pct": 83,
+          "reason": "1X model 89% (H 45% / D 45%, avg 1.8–1.0 goals).",
+          "lineup_status": "Unconfirmed",
+          "confidence_pct": 81,
+          "edge_pct": 6,
+          "model_prob_pct": 89,
+          "goals_for_home": 1.8,
+          "goals_against_home": 1,
+          "goals_for_away": 1.3,
+          "goals_against_away": 2.3,
+          "home_form": [
+            "D",
+            "W",
+            "L",
+            "D",
+            "W"
+          ],
+          "away_form": [
+            "D",
+            "W",
+            "D",
+            "D",
+            "L"
+          ],
+          "h2h_note": "Last 6 H2H: 2W-2D-2L (O1.5: 6/6, BTTS: 5/6).",
+          "key_risk": "14 listed absence(s) (N. Collins, R. Henry) · Feed note: Double chance : Brentford or draw",
+          "match_status": "NS",
+          "elapsed": null,
+          "live_score": null,
+          "live_outcome": "pending"
+        },
+        {
+          "id": "api-1557550-o15",
+          "league": "Premier League",
+          "match": "Brighton vs Manchester United",
+          "homeTeam": "Brighton",
+          "awayTeam": "Manchester United",
+          "kickoff_utc": "2027-01-02T12:30:00+00:00",
+          "market": "Over/Under: Over 1.5",
+          "market_category": "Over 1.5 Goals",
+          "pick": "O1.5",
+          "odds": 1.17,
+          "median_odds": 1.15,
+          "best_odds": 1.17,
+          "bookmakers_count": 6,
+          "bookmaker_source": "Consensus",
+          "outlier_filtered": false,
+          "implied_prob_pct": 85.5,
+          "fair_prob_pct": 81.7,
+          "reason": "Expected 3.05 goals (Poisson O1.5 81%, avg 2.1/1.4 scored).",
+          "lineup_status": "Unconfirmed",
+          "confidence_pct": 69,
+          "edge_pct": 1.2,
+          "model_prob_pct": 82.9,
+          "goals_for_home": 2.1,
+          "goals_against_home": 0.7,
+          "goals_for_away": 1.4,
+          "goals_against_away": 1.9,
+          "home_form": [
+            "D",
+            "W",
+            "W",
+            "W",
+            "D"
+          ],
+          "away_form": [
+            "W",
+            "L",
+            "L",
+            "W",
+            "W"
+          ],
+          "h2h_note": "Last 6 H2H: 4W-0D-2L (O1.5: 6/6, BTTS: 5/6).",
+          "key_risk": "14 listed absence(s) (L. Dunk, E. Ferguson) · Feed note: Double chance : Brighton or draw",
+          "match_status": "NS",
+          "elapsed": null,
+          "live_score": null,
+          "live_outcome": "pending"
+        }
+      ],
+      "ai_verdict": "CAUTION",
+      "ai_note": "Solid model edges, but heavy listed absences on both games warrant caution."
+    },
+    "daily2": {
+      "id": "2027-01-02-daily2",
+      "date": "2027-01-02",
+      "lane": "daily2",
+      "is_bonus": false,
+      "qualified": true,
+      "failed_rules": [],
+      "status": "Pending",
+      "combined_odds": 1.91,
+      "avg_confidence_pct": 76,
+      "avg_edge_pct": 4.8,
+      "legs": [
+        {
+          "id": "api-1557556-1x",
+          "league": "Premier League",
+          "match": "Sunderland vs Hull City",
+          "homeTeam": "Sunderland",
+          "awayTeam": "Hull City",
+          "kickoff_utc": "2027-01-02T15:00:00+00:00",
+          "market": "Double Chance: 1X",
+          "market_category": "Double Chance",
+          "pick": "1X",
+          "odds": 1.27,
+          "median_odds": 1.23,
+          "best_odds": 1.27,
+          "bookmakers_count": 8,
+          "bookmaker_source": "Consensus",
+          "outlier_filtered": false,
+          "implied_prob_pct": 78.7,
+          "fair_prob_pct": 76.9,
+          "reason": "1X model 87% (H 45% / D 45%, avg 0.9–1.5 goals).",
+          "lineup_status": "Expected",
+          "confidence_pct": 92,
+          "edge_pct": 9.6,
+          "model_prob_pct": 86.5,
+          "goals_for_home": 0.9,
+          "goals_against_home": 1.5,
+          "goals_for_away": 1.3,
+          "goals_against_away": 1.2,
+          "home_form": [
+            "W",
+            "D",
+            "D",
+            "W",
+            "L"
+          ],
+          "away_form": [
+            "W",
+            "W",
+            "L",
+            "D",
+            "L"
+          ],
+          "h2h_note": "Last 6 H2H: 3W-1D-2L (O1.5: 1/6, BTTS: 1/6).",
+          "key_risk": "Feed note: Double chance : Sunderland or draw",
+          "match_status": "NS",
+          "elapsed": null,
+          "live_score": null,
+          "live_outcome": "pending"
+        },
+        {
+          "id": "api-1570506-1x",
+          "league": "La Liga",
+          "match": "Levante vs Valencia",
+          "homeTeam": "Levante",
+          "awayTeam": "Valencia",
+          "kickoff_utc": "2027-01-02T15:15:00+00:00",
+          "market": "Double Chance: 1X",
+          "market_category": "Double Chance",
+          "pick": "1X",
+          "odds": 1.5,
+          "median_odds": 1.42,
+          "best_odds": 1.5,
+          "bookmakers_count": 8,
+          "bookmaker_source": "Consensus",
+          "outlier_filtered": false,
+          "implied_prob_pct": 66.7,
+          "fair_prob_pct": 65.9,
+          "reason": "Double Chance: 1X priced at 1.50 across 8 bookmaker(s).",
+          "lineup_status": "Expected",
+          "confidence_pct": 60,
+          "edge_pct": 0,
+          "key_risk": "Pre-match prediction feed unavailable; consensus odds only.",
+          "match_status": "NS",
+          "elapsed": null,
+          "live_score": null,
+          "live_outcome": "pending"
+        }
+      ],
+      "ai_verdict": "CAUTION",
+      "ai_note": "Sunderland 1X conflicts with goals average; Levante leg lacks model edge."
+    }
   },
-  "extra_slips": [],
+  "extra_slips": [
+    {
+      "id": "2027-01-02-daily2-bonus",
+      "date": "2027-01-02",
+      "lane": "daily2",
+      "is_bonus": true,
+      "qualified": true,
+      "failed_rules": [],
+      "status": "Pending",
+      "combined_odds": 2.01,
+      "avg_confidence_pct": 63,
+      "avg_edge_pct": 0,
+      "legs": [
+        {
+          "id": "api-1550255-1x",
+          "league": "Serie A",
+          "match": "Torino vs Venezia",
+          "homeTeam": "Torino",
+          "awayTeam": "Venezia",
+          "kickoff_utc": "2027-01-02T14:00:00+00:00",
+          "market": "Double Chance: 1X",
+          "market_category": "Double Chance",
+          "pick": "1X",
+          "odds": 1.37,
+          "median_odds": 1.35,
+          "best_odds": 1.37,
+          "bookmakers_count": 8,
+          "bookmaker_source": "Consensus",
+          "outlier_filtered": false,
+          "implied_prob_pct": 73,
+          "fair_prob_pct": 70.9,
+          "reason": "Double Chance: 1X priced at 1.37 across 8 bookmaker(s).",
+          "lineup_status": "Expected",
+          "confidence_pct": 65,
+          "edge_pct": 0,
+          "key_risk": "Pre-match prediction feed unavailable; consensus odds only.",
+          "match_status": "NS",
+          "elapsed": null,
+          "live_score": null,
+          "live_outcome": "pending"
+        },
+        {
+          "id": "api-1550249-1x",
+          "league": "Serie A",
+          "match": "Cagliari vs Genoa",
+          "homeTeam": "Cagliari",
+          "awayTeam": "Genoa",
+          "kickoff_utc": "2027-01-02T11:30:00+00:00",
+          "market": "Double Chance: 1X",
+          "market_category": "Double Chance",
+          "pick": "1X",
+          "odds": 1.47,
+          "median_odds": 1.4,
+          "best_odds": 1.47,
+          "bookmakers_count": 8,
+          "bookmaker_source": "Consensus",
+          "outlier_filtered": false,
+          "implied_prob_pct": 68,
+          "fair_prob_pct": 67.3,
+          "reason": "Double Chance: 1X priced at 1.47 across 8 bookmaker(s).",
+          "lineup_status": "Expected",
+          "confidence_pct": 61,
+          "edge_pct": 0,
+          "key_risk": "Pre-match prediction feed unavailable; consensus odds only.",
+          "match_status": "NS",
+          "elapsed": null,
+          "live_score": null,
+          "live_outcome": "pending"
+        }
+      ],
+      "ai_verdict": "CAUTION",
+      "ai_note": "Both legs have zero edge and rely solely on consensus odds."
+    }
+  ],
   "unqualified_slips": {
     "safe": null,
     "daily2": null
@@ -126,23 +401,157 @@
   },
   "weekly_rollout": {
     "week_key": "2026-W53",
-    "safe_placed": 0,
+    "safe_placed": 1,
     "safe_target": 7,
-    "safe_carryover_open": 6,
-    "daily2_placed": 0,
+    "safe_carryover_open": 5,
+    "daily2_placed": 2,
     "daily2_target": 7,
-    "daily2_carryover_open": 6,
-    "bonus_slips_today": 0
+    "daily2_carryover_open": 4,
+    "bonus_slips_today": 1
   },
   "scanned_matches": [
+    {
+      "fixture_id": 1557550,
+      "league": "Premier League",
+      "match": "Brighton vs Manchester United",
+      "kickoff_utc": "2027-01-02T12:30:00+00:00",
+      "kickoff_eat": "15:30 EAT",
+      "status": "qualified_safe",
+      "choice": "Over 1.5 Goals",
+      "odds": 1.17,
+      "note": "Safe Anchor: Over 1.5 Goals @ 1.17"
+    },
+    {
+      "fixture_id": 1557549,
+      "league": "Premier League",
+      "match": "Brentford vs Crystal Palace",
+      "kickoff_utc": "2027-01-02T15:00:00+00:00",
+      "kickoff_eat": "18:00 EAT",
+      "status": "qualified_safe",
+      "choice": "Double Chance 1X",
+      "odds": 1.17,
+      "note": "Safe Anchor: Double Chance 1X @ 1.17"
+    },
+    {
+      "fixture_id": 1557556,
+      "league": "Premier League",
+      "match": "Sunderland vs Hull City",
+      "kickoff_utc": "2027-01-02T15:00:00+00:00",
+      "kickoff_eat": "18:00 EAT",
+      "status": "qualified_daily2",
+      "choice": "Double Chance 1X",
+      "odds": 1.27,
+      "note": "Daily 2.00: Double Chance 1X @ 1.27"
+    },
+    {
+      "fixture_id": 1570506,
+      "league": "La Liga",
+      "match": "Levante vs Valencia",
+      "kickoff_utc": "2027-01-02T15:15:00+00:00",
+      "kickoff_eat": "18:15 EAT",
+      "status": "qualified_daily2",
+      "choice": "Double Chance 1X",
+      "odds": 1.5,
+      "note": "Daily 2.00: Double Chance 1X @ 1.50"
+    },
     {
       "fixture_id": 1550249,
       "league": "Serie A",
       "match": "Cagliari vs Genoa",
       "kickoff_utc": "2027-01-02T11:30:00+00:00",
       "kickoff_eat": "14:30 EAT",
-      "status": "no_odds",
-      "note": "No bookmaker odds returned"
+      "status": "filtered_out",
+      "note": "3 option(s) missed strict rules"
+    },
+    {
+      "fixture_id": 1570509,
+      "league": "La Liga",
+      "match": "Rayo Vallecano vs Atletico Madrid",
+      "kickoff_utc": "2027-01-02T13:00:00+00:00",
+      "kickoff_eat": "16:00 EAT",
+      "status": "filtered_out",
+      "note": "2 option(s) missed strict rules"
+    },
+    {
+      "fixture_id": 1550251,
+      "league": "Serie A",
+      "match": "Fiorentina vs Lazio",
+      "kickoff_utc": "2027-01-02T14:00:00+00:00",
+      "kickoff_eat": "17:00 EAT",
+      "status": "filtered_out",
+      "note": "2 option(s) missed strict rules"
+    },
+    {
+      "fixture_id": 1550255,
+      "league": "Serie A",
+      "match": "Torino vs Venezia",
+      "kickoff_utc": "2027-01-02T14:00:00+00:00",
+      "kickoff_eat": "17:00 EAT",
+      "status": "filtered_out",
+      "note": "3 option(s) missed strict rules"
+    },
+    {
+      "fixture_id": 1557553,
+      "league": "Premier League",
+      "match": "Liverpool vs Coventry",
+      "kickoff_utc": "2027-01-02T15:00:00+00:00",
+      "kickoff_eat": "18:00 EAT",
+      "status": "filtered_out",
+      "note": "2 option(s) missed strict rules"
+    },
+    {
+      "fixture_id": 1557555,
+      "league": "Premier League",
+      "match": "Nottingham Forest vs Fulham",
+      "kickoff_utc": "2027-01-02T15:00:00+00:00",
+      "kickoff_eat": "18:00 EAT",
+      "status": "filtered_out",
+      "note": "4 option(s) missed strict rules"
+    },
+    {
+      "fixture_id": 1550247,
+      "league": "Serie A",
+      "match": "AS Roma vs Frosinone",
+      "kickoff_utc": "2027-01-02T17:00:00+00:00",
+      "kickoff_eat": "20:00 EAT",
+      "status": "filtered_out",
+      "note": "2 option(s) missed strict rules"
+    },
+    {
+      "fixture_id": 1557548,
+      "league": "Premier League",
+      "match": "Bournemouth vs Aston Villa",
+      "kickoff_utc": "2027-01-02T17:30:00+00:00",
+      "kickoff_eat": "20:30 EAT",
+      "status": "filtered_out",
+      "note": "4 option(s) missed strict rules"
+    },
+    {
+      "fixture_id": 1570511,
+      "league": "La Liga",
+      "match": "Real Sociedad vs Osasuna",
+      "kickoff_utc": "2027-01-02T17:30:00+00:00",
+      "kickoff_eat": "20:30 EAT",
+      "status": "filtered_out",
+      "note": "4 option(s) missed strict rules"
+    },
+    {
+      "fixture_id": 1550253,
+      "league": "Serie A",
+      "match": "Monza vs AC Milan",
+      "kickoff_utc": "2027-01-02T19:45:00+00:00",
+      "kickoff_eat": "22:45 EAT",
+      "status": "filtered_out",
+      "note": "2 option(s) missed strict rules"
+    },
+    {
+      "fixture_id": 1570505,
+      "league": "La Liga",
+      "match": "Espanyol vs Barcelona",
+      "kickoff_utc": "2027-01-02T20:00:00+00:00",
+      "kickoff_eat": "23:00 EAT",
+      "status": "filtered_out",
+      "note": "1 option(s) missed strict rules"
     },
     {
       "fixture_id": 1556754,
@@ -151,16 +560,7 @@
       "kickoff_utc": "2027-01-02T12:30:00+00:00",
       "kickoff_eat": "15:30 EAT",
       "status": "no_odds",
-      "note": "No bookmaker odds returned"
-    },
-    {
-      "fixture_id": 1557550,
-      "league": "Premier League",
-      "match": "Brighton vs Manchester United",
-      "kickoff_utc": "2027-01-02T12:30:00+00:00",
-      "kickoff_eat": "15:30 EAT",
-      "status": "no_odds",
-      "note": "No bookmaker odds returned"
+      "note": "Not checked (free-tier cap: top 16)"
     },
     {
       "fixture_id": 1643093,
@@ -169,7 +569,7 @@
       "kickoff_utc": "2027-01-02T12:55:00+00:00",
       "kickoff_eat": "15:55 EAT",
       "status": "no_odds",
-      "note": "No bookmaker odds returned"
+      "note": "Not checked (free-tier cap: top 16)"
     },
     {
       "fixture_id": 1643094,
@@ -178,7 +578,7 @@
       "kickoff_utc": "2027-01-02T12:55:00+00:00",
       "kickoff_eat": "15:55 EAT",
       "status": "no_odds",
-      "note": "No bookmaker odds returned"
+      "note": "Not checked (free-tier cap: top 16)"
     },
     {
       "fixture_id": 1570082,
@@ -187,16 +587,7 @@
       "kickoff_utc": "2027-01-02T13:00:00+00:00",
       "kickoff_eat": "16:00 EAT",
       "status": "no_odds",
-      "note": "No bookmaker odds returned"
-    },
-    {
-      "fixture_id": 1570509,
-      "league": "La Liga",
-      "match": "Rayo Vallecano vs Atletico Madrid",
-      "kickoff_utc": "2027-01-02T13:00:00+00:00",
-      "kickoff_eat": "16:00 EAT",
-      "status": "no_odds",
-      "note": "No bookmaker odds returned"
+      "note": "Not checked (free-tier cap: top 16)"
     },
     {
       "fixture_id": 1603119,
@@ -205,25 +596,7 @@
       "kickoff_utc": "2027-01-02T13:30:00+00:00",
       "kickoff_eat": "16:30 EAT",
       "status": "no_odds",
-      "note": "No bookmaker odds returned"
-    },
-    {
-      "fixture_id": 1550251,
-      "league": "Serie A",
-      "match": "Fiorentina vs Lazio",
-      "kickoff_utc": "2027-01-02T14:00:00+00:00",
-      "kickoff_eat": "17:00 EAT",
-      "status": "no_odds",
-      "note": "No bookmaker odds returned"
-    },
-    {
-      "fixture_id": 1550255,
-      "league": "Serie A",
-      "match": "Torino vs Venezia",
-      "kickoff_utc": "2027-01-02T14:00:00+00:00",
-      "kickoff_eat": "17:00 EAT",
-      "status": "no_odds",
-      "note": "No bookmaker odds returned"
+      "note": "Not checked (free-tier cap: top 16)"
     },
     {
       "fixture_id": 1603117,
@@ -232,7 +605,7 @@
       "kickoff_utc": "2027-01-02T14:55:00+00:00",
       "kickoff_eat": "17:55 EAT",
       "status": "no_odds",
-      "note": "No bookmaker odds returned"
+      "note": "Not checked (free-tier cap: top 16)"
     },
     {
       "fixture_id": 1556755,
@@ -241,7 +614,7 @@
       "kickoff_utc": "2027-01-02T15:00:00+00:00",
       "kickoff_eat": "18:00 EAT",
       "status": "no_odds",
-      "note": "No bookmaker odds returned"
+      "note": "Not checked (free-tier cap: top 16)"
     },
     {
       "fixture_id": 1556756,
@@ -250,7 +623,7 @@
       "kickoff_utc": "2027-01-02T15:00:00+00:00",
       "kickoff_eat": "18:00 EAT",
       "status": "no_odds",
-      "note": "No bookmaker odds returned"
+      "note": "Not checked (free-tier cap: top 16)"
     },
     {
       "fixture_id": 1556757,
@@ -259,7 +632,7 @@
       "kickoff_utc": "2027-01-02T15:00:00+00:00",
       "kickoff_eat": "18:00 EAT",
       "status": "no_odds",
-      "note": "No bookmaker odds returned"
+      "note": "Not checked (free-tier cap: top 16)"
     },
     {
       "fixture_id": 1557547,
@@ -268,43 +641,7 @@
       "kickoff_utc": "2027-01-02T15:00:00+00:00",
       "kickoff_eat": "18:00 EAT",
       "status": "no_odds",
-      "note": "No bookmaker odds returned"
-    },
-    {
-      "fixture_id": 1557549,
-      "league": "Premier League",
-      "match": "Brentford vs Crystal Palace",
-      "kickoff_utc": "2027-01-02T15:00:00+00:00",
-      "kickoff_eat": "18:00 EAT",
-      "status": "no_odds",
-      "note": "No bookmaker odds returned"
-    },
-    {
-      "fixture_id": 1557553,
-      "league": "Premier League",
-      "match": "Liverpool vs Coventry",
-      "kickoff_utc": "2027-01-02T15:00:00+00:00",
-      "kickoff_eat": "18:00 EAT",
-      "status": "no_odds",
-      "note": "No bookmaker odds returned"
-    },
-    {
-      "fixture_id": 1557555,
-      "league": "Premier League",
-      "match": "Nottingham Forest vs Fulham",
-      "kickoff_utc": "2027-01-02T15:00:00+00:00",
-      "kickoff_eat": "18:00 EAT",
-      "status": "no_odds",
-      "note": "No bookmaker odds returned"
-    },
-    {
-      "fixture_id": 1557556,
-      "league": "Premier League",
-      "match": "Sunderland vs Hull City",
-      "kickoff_utc": "2027-01-02T15:00:00+00:00",
-      "kickoff_eat": "18:00 EAT",
-      "status": "no_odds",
-      "note": "No bookmaker odds returned"
+      "note": "No pre-match odds yet in feed"
     },
     {
       "fixture_id": 1570084,
@@ -313,16 +650,7 @@
       "kickoff_utc": "2027-01-02T15:15:00+00:00",
       "kickoff_eat": "18:15 EAT",
       "status": "no_odds",
-      "note": "No bookmaker odds returned"
-    },
-    {
-      "fixture_id": 1570506,
-      "league": "La Liga",
-      "match": "Levante vs Valencia",
-      "kickoff_utc": "2027-01-02T15:15:00+00:00",
-      "kickoff_eat": "18:15 EAT",
-      "status": "no_odds",
-      "note": "No bookmaker odds returned"
+      "note": "Not checked (free-tier cap: top 16)"
     },
     {
       "fixture_id": 1552855,
@@ -331,7 +659,7 @@
       "kickoff_utc": "2027-01-02T16:00:00+00:00",
       "kickoff_eat": "19:00 EAT",
       "status": "no_odds",
-      "note": "No bookmaker odds returned"
+      "note": "Not checked (free-tier cap: top 16)"
     },
     {
       "fixture_id": 1643095,
@@ -340,7 +668,7 @@
       "kickoff_utc": "2027-01-02T16:00:00+00:00",
       "kickoff_eat": "19:00 EAT",
       "status": "no_odds",
-      "note": "No bookmaker odds returned"
+      "note": "Not checked (free-tier cap: top 16)"
     },
     {
       "fixture_id": 1603123,
@@ -349,25 +677,7 @@
       "kickoff_utc": "2027-01-02T16:30:00+00:00",
       "kickoff_eat": "19:30 EAT",
       "status": "no_odds",
-      "note": "No bookmaker odds returned"
-    },
-    {
-      "fixture_id": 1550247,
-      "league": "Serie A",
-      "match": "AS Roma vs Frosinone",
-      "kickoff_utc": "2027-01-02T17:00:00+00:00",
-      "kickoff_eat": "20:00 EAT",
-      "status": "no_odds",
-      "note": "No bookmaker odds returned"
-    },
-    {
-      "fixture_id": 1557548,
-      "league": "Premier League",
-      "match": "Bournemouth vs Aston Villa",
-      "kickoff_utc": "2027-01-02T17:30:00+00:00",
-      "kickoff_eat": "20:30 EAT",
-      "status": "no_odds",
-      "note": "No bookmaker odds returned"
+      "note": "Not checked (free-tier cap: top 16)"
     },
     {
       "fixture_id": 1570090,
@@ -376,38 +686,11 @@
       "kickoff_utc": "2027-01-02T17:30:00+00:00",
       "kickoff_eat": "20:30 EAT",
       "status": "no_odds",
-      "note": "No bookmaker odds returned"
-    },
-    {
-      "fixture_id": 1570511,
-      "league": "La Liga",
-      "match": "Real Sociedad vs Osasuna",
-      "kickoff_utc": "2027-01-02T17:30:00+00:00",
-      "kickoff_eat": "20:30 EAT",
-      "status": "no_odds",
-      "note": "No bookmaker odds returned"
-    },
-    {
-      "fixture_id": 1550253,
-      "league": "Serie A",
-      "match": "Monza vs AC Milan",
-      "kickoff_utc": "2027-01-02T19:45:00+00:00",
-      "kickoff_eat": "22:45 EAT",
-      "status": "no_odds",
-      "note": "No bookmaker odds returned"
-    },
-    {
-      "fixture_id": 1552858,
-      "league": "Ligue 1",
-      "match": "Lorient vs Auxerre",
-      "kickoff_utc": "2027-01-02T20:00:00+00:00",
-      "kickoff_eat": "23:00 EAT",
-      "status": "no_odds",
-      "note": "No bookmaker odds returned"
+      "note": "Not checked (free-tier cap: top 16)"
     }
   ],
-  "last_scan_utc": "2027-01-02T04:23:12.775Z",
-  "api_calls_today": 9,
+  "last_scan_utc": "2027-01-02T04:34:48.855Z",
+  "api_calls_today": 26,
   "meta": {
     "last_morning_sent_date": "2027-01-02",
     "last_settled_ids": [],
